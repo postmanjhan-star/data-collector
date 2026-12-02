@@ -72,6 +72,15 @@ public static class AppLog
 public sealed class Settings
 {
     public string Mode { get; set; } = "connect";
+    public string HidPath { get; set; } = "";
+    public string ComPort { get; set; } = "";
+    public int BaudRate { get; set; } = 9600;
+    public int DataBits { get; set; } = 8;
+    public string Parity { get; set; } = "None";
+    public string StopBits { get; set; } = "One";
+    public string HidSuffix { get; set; } = "Enter";
+    public List<HF811Collector.ScannerSource> AdditionalSources { get; set; } = new();
+
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 55256;
     public string DeviceId { get; set; } = "SMT-LINE-01-HF811";
@@ -88,6 +97,22 @@ public sealed class Settings
     public int SyncIntervalSeconds { get; set; } = 5;
     public int SyncBatchSize { get; set; } = 50;
 
+    public IReadOnlyList<Settings> Sources()
+    {
+        var primary = (Settings)MemberwiseClone();
+        primary.AdditionalSources = new();
+        var list = new List<Settings> { primary };
+        foreach (var source in AdditionalSources ?? throw new ArgumentException("AdditionalSources cannot be null"))
+        {
+            var cfg = (Settings)primary.MemberwiseClone();
+            source.Apply(cfg);
+            list.Add(cfg);
+        }
+        return list;
+    }
+
+    public void ValidateSources() => ScannerSource.ValidateAll(Sources());
+
     public static Settings Load(string file)
     {
         if (!File.Exists(file)) throw new FileNotFoundException("Configuration not found", file);
@@ -99,8 +124,7 @@ public sealed class Settings
             throw new ArgumentException("Invalid timeout / dedup values");
         if (cfg.Framing is not ("lf" or "cr" or "crlf" or "idle"))
             throw new ArgumentException("Framing must be lf, cr, crlf, or idle");
-        if (cfg.Mode is not ("connect" or "listen"))
-            throw new ArgumentException("Mode must be connect or listen");
+        cfg.ValidateSources();
         if (string.IsNullOrWhiteSpace(cfg.DeviceId))
             throw new ArgumentException("DeviceId is required");
         ServerSyncSettings.Validate(cfg.SyncEnabled, cfg.CollectorId, cfg.ServerUrl,
@@ -278,6 +302,12 @@ public static class CollectorRunner
 {
     public static async Task RunAsync(Settings cfg, ScanStore store, CancellationToken token)
     {
+        if (cfg.Mode == "serial")
+        {
+            await SerialScanner.RunAsync(cfg, store, token);
+            return;
+        }
+        if (cfg.Mode == "hid") throw new NotSupportedException("USB HID requires the Windows desktop Collector.");
         if (cfg.Framing == "idle")
             AppLog.WriteLine("WARNING: idle framing is heuristic; configure LF/CRLF suffix before production use.");
         if (cfg.Mode == "listen")
@@ -661,7 +691,9 @@ public static class Program
             Settings cfg = Settings.Load(configPath);
             using var store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
             var api = LocalApi.RunAsync(store, cfg.ApiPort, stop.Token);
-            var collector = CollectorRunner.RunAsync(cfg, store, stop.Token);
+            if (cfg.Sources().Any(s => s.Mode == "hid"))
+                throw new NotSupportedException("USB HID requires the Windows desktop Collector.");
+            var collector = ScannerWorkers.RunAsync(cfg.Sources().Select(s => (Func<CancellationToken, Task>)(ct => CollectorRunner.RunAsync(s, store, ct))), stop.Token);
             using var sync = new SyncAgent(cfg, store);
             var syncTask = sync.RunAsync(stop.Token);
             // If any worker exits unexpectedly, stop the other workers instead of hiding a fault.

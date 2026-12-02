@@ -149,7 +149,7 @@ internal sealed partial class MainForm
         _networkNote.Font = new Font("Microsoft JhengHei UI", 9f);
         _networkNote.TextAlign = ContentAlignment.MiddleLeft;
         connection.Controls.Add(_networkNote, 0, 2);
-        var link = MLink("搜尋網路設備  →");
+        var link = MLink("搜尋掃描器  →");
         link.Click += (_, _) => ShowDiscovery();
         connection.Controls.Add(link, 1, 1);
         connectionCard.Controls.Add(connection);
@@ -226,9 +226,21 @@ internal sealed partial class MainForm
         AddModernField(leftGrid, "Scanner IP / Host", _host);
         AddModernField(leftGrid, "TCP Port", _port);
         AddModernField(leftGrid, "設備代號", _device);
-        var discover = MButton("搜尋區網中的 TCP 裝置", BlueModern, true);
+        _hidPath.ReadOnly = true;
+        AddModernField(leftGrid, "USB HID 裝置路徑", _hidPath);
+        AddModernField(leftGrid, "HID 結束鍵", _hidSuffix);
+        AddModernField(leftGrid, "COM Port", _comPort);
+        AddModernField(leftGrid, "Baud Rate", _baudRate);
+        AddModernField(leftGrid, "Data Bits", _dataBits);
+        AddModernField(leftGrid, "Parity", _parity);
+        AddModernField(leftGrid, "Stop Bits", _stopBits);
+        var extra = MButton("管理額外掃描器", BlueModern, true);
+        extra.Click += (_, _) => EditAdditionalSources();
+        AddModernField(leftGrid, "多設備", extra);
+        _mode.SelectedIndexChanged += (_, _) => { UpdateTransportFields(); UpdateConnectionLine(); };
+        var discover = MButton("搜尋所選通訊介面", BlueModern, true);
         discover.Click += (_, _) => ShowDiscovery();
-        AddModernField(leftGrid, "自動尋找 IP", discover);
+        AddModernField(leftGrid, "裝置探索", discover);
         left.Controls.Add(leftGrid, 0, 1);
         content.Controls.Add(left, 0, 0);
 
@@ -250,7 +262,7 @@ internal sealed partial class MainForm
         save.Dock = DockStyle.Left;
         save.Click += (_, _) => SaveSettings();
         content.Controls.Add(save, 0, 1);
-        var note = MLabel("注意：TCP 搜尋不能識別設備型號，也不會修改 Honeywell 韌體設定。", 9, false, MutedModern);
+        var note = MLabel("探索不修改設備韌體；HID 候選可能是一般鍵盤，請拔插確認後再綁定。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
         content.Controls.Add(note, 0, 2);
         page.Controls.Add(content);
@@ -307,6 +319,13 @@ internal sealed partial class MainForm
 
     private void UpdateConnectionLine()
     {
+        var mode = _mode.SelectedItem?.ToString();
+        if (mode == "hid" || mode == "serial")
+        {
+            _connectionLine.Text = mode == "hid" ? "USB HID Keyboard" : $"Serial / {_comPort.Text}";
+            _networkNote.Text = mode == "hid" ? "只接收已綁定裝置；前景應用程式仍可能收到按鍵" : "USB Virtual COM / RS-232";
+            return;
+        }
         _connectionLine.Text = $"{_host.Text.Trim()}  :  {_port.Value}";
         _networkNote.Text = _mode.SelectedItem?.ToString() == "listen"
             ? "TCP Client 模式 · Collector 在本機監聽，等待掃描器主動連入"
@@ -322,6 +341,19 @@ internal sealed partial class MainForm
             return;
         }
 
+        var mode = _mode.SelectedItem?.ToString();
+        if (mode is "hid" or "serial")
+        {
+            using var usb = new UsbDiscoveryDialog(mode);
+            if (usb.ShowDialog(this) == DialogResult.OK && usb.Selected is string path)
+            {
+                if (mode == "hid") _hidPath.Text = path;
+                else _comPort.Text = path;
+                UpdateConnectionLine();
+                SwitchPage(1);
+            }
+            return;
+        }
         using var dialog = new DiscoveryDialog(_host.Text.Trim(), (int)_port.Value);
         if (dialog.ShowDialog(this) == DialogResult.OK && dialog.SelectedCandidate is { } result)
         {

@@ -15,10 +15,18 @@ internal sealed partial class MainForm : Form
     private static readonly Color Warning = Color.FromArgb(179, 107, 22);
 
     private readonly TextBox _host = TextInput();
+    private readonly TextBox _hidPath = TextInput();
+    private readonly ComboBox _hidSuffix = Choice("Enter", "Tab", "Idle");
+    private readonly TextBox _comPort = TextInput();
+    private readonly NumericUpDown _baudRate = Number(4000000, 1);
+    private readonly NumericUpDown _dataBits = Number(8, 5);
+    private readonly ComboBox _parity = Choice("None", "Odd", "Even", "Mark", "Space");
+    private readonly ComboBox _stopBits = Choice("One", "Two", "OnePointFive");
+    private List<ScannerSource> _additionalSources = new();
     private readonly TextBox _device = TextInput();
     private readonly TextBox _noRead = TextInput();
     private readonly TextBox _dbPath = TextInput();
-    private readonly ComboBox _mode = Choice("connect", "listen");
+    private readonly ComboBox _mode = Choice("connect", "listen", "hid", "serial");
     private readonly ComboBox _framing = Choice("lf", "crlf", "cr", "idle");
     private readonly NumericUpDown _port = Number(65535, 1);
     private readonly NumericUpDown _apiPort = Number(65535, 1);
@@ -244,6 +252,15 @@ internal sealed partial class MainForm : Form
         _mode.SelectedItem = cfg.Mode;
         _framing.SelectedItem = cfg.Framing;
         _host.Text = cfg.Host;
+        _hidPath.Text = cfg.HidPath;
+        _comPort.Text = cfg.ComPort;
+        _baudRate.Value = Math.Clamp(cfg.BaudRate, 1, 4000000);
+        _dataBits.Value = Math.Clamp(cfg.DataBits, 5, 8);
+        _parity.SelectedItem = cfg.Parity;
+        _stopBits.SelectedItem = cfg.StopBits;
+        _hidSuffix.SelectedItem = cfg.HidSuffix;
+        _additionalSources = cfg.AdditionalSources ?? new();
+        UpdateTransportFields();
         _device.Text = cfg.DeviceId;
         _noRead.Text = cfg.NoReadValue;
         _dbPath.Text = cfg.DatabasePath;
@@ -260,6 +277,12 @@ internal sealed partial class MainForm : Form
     {
         Mode = _mode.SelectedItem?.ToString() ?? "connect",
         Host = _host.Text.Trim(),
+        HidPath = _hidPath.Text.Trim(), ComPort = _comPort.Text.Trim(),
+        BaudRate = (int)_baudRate.Value, DataBits = (int)_dataBits.Value,
+        Parity = _parity.SelectedItem?.ToString() ?? "None",
+        StopBits = _stopBits.SelectedItem?.ToString() ?? "One",
+        HidSuffix = _hidSuffix.SelectedItem?.ToString() ?? "Enter",
+        AdditionalSources = _additionalSources,
         Port = (int)_port.Value,
         DeviceId = _device.Text.Trim(),
         Framing = _framing.SelectedItem?.ToString() ?? "lf",
@@ -348,10 +371,15 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    private static async Task RunWorkersAsync(Settings cfg, ScanStore store, SyncAgent sync, CancellationTokenSource cts)
+    private async Task RunWorkersAsync(Settings cfg, ScanStore store, SyncAgent sync, CancellationTokenSource cts)
     {
         Task api = LocalApi.RunAsync(store, cfg.ApiPort, cts.Token);
-        Task receiver = CollectorRunner.RunAsync(cfg, store, cts.Token);
+        var sources = cfg.Sources();
+        var workers = sources.Where(s => s.Mode != "hid")
+            .Select(s => (Func<CancellationToken, Task>)(ct => CollectorRunner.RunAsync(s, store, ct))).ToList();
+        var hid = sources.Where(s => s.Mode == "hid").ToArray();
+        if (hid.Length > 0) workers.Add(ct => HidScannerWindow.RunAsync(hid, store, ct));
+        Task receiver = ScannerWorkers.RunAsync(workers, cts.Token);
         Task uploader = sync.RunAsync(cts.Token);
         try
         {

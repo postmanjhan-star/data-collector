@@ -116,3 +116,12 @@ cd data-collector
 
 - [.NET 10 Windows 支援範圍](https://learn.microsoft.com/dotnet/core/install/windows)
 - [Inno Setup](https://jrsoftware.org/isinfo.php)
+
+## v2.0 多通訊介面（Windows Desktop）
+
+- TCP connect/listen 相容原有設定；USB HID 鍵盤與 Serial/USB Virtual COM/RS-232 新增。
+- USB HID：先用記事本確認掃碼會輸入文字，設備設定選 hid，搜尋裝置，拔插並重新整理以確認精確路徑，再綁定。掃描器設定 US keyboard layout、Enter 或 Tab 尾鍵；Idle 僅供特殊設備。USB HID 前景程式仍可能收到按鍵，若不希望干擾請使用 Virtual COM。不可選擇普通鍵盤。拔插同一裝置路徑會重連；路徑改變需重新綁定。
+- Serial：選 serial，搜尋 COM Port，核對 BaudRate/DataBits/Parity/StopBits 與 Framing，無硬體流控預設。設備切換 Virtual COM 需依原廠手冊與驅動。
+- 額外掃描器可由設備設定中的 JSON 編輯器加入，每台 DeviceId 與端點須唯一；共享 SQLite、同步與去重時間設定，去重依 DeviceId 區隔。
+- HID raw_hex 是解碼後 UTF-8 條碼，不是原始 USB 封包。Console Collector 僅支援 TCP/Serial。
+- CI 測試驗證設定、HID 解碼與封包邏輯，不取代 Windows 10 實機、不同鍵盤配置與 COM 熱插拔驗收。安裝前請備份本機資料。

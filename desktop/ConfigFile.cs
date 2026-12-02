@@ -5,6 +5,15 @@ namespace HF811Collector.Desktop;
 internal sealed class CollectorOptions
 {
     public string Mode { get; set; } = "connect";
+    public string HidPath { get; set; } = "";
+    public string ComPort { get; set; } = "";
+    public int BaudRate { get; set; } = 9600;
+    public int DataBits { get; set; } = 8;
+    public string Parity { get; set; } = "None";
+    public string StopBits { get; set; } = "One";
+    public string HidSuffix { get; set; } = "Enter";
+    public List<HF811Collector.ScannerSource> AdditionalSources { get; set; } = new();
+
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 55256;
     public string DeviceId { get; set; } = "SMT-LINE-01-HF811";
@@ -23,8 +32,7 @@ internal sealed class CollectorOptions
 
     public void Validate()
     {
-        if (Mode is not ("connect" or "listen")) throw new ArgumentException("Mode 必須為 connect 或 listen");
-        if (string.IsNullOrWhiteSpace(Host)) throw new ArgumentException("請輸入掃描器 IP / Host");
+        ToCore().ValidateSources();
         if (Port is < 1 or > 65535 || ApiPort is < 1 or > 65535) throw new ArgumentException("Port 範圍為 1–65535");
         if (Mode == "listen" && !System.Net.IPAddress.TryParse(Host, out _))
             throw new ArgumentException("Listen 模式必須使用本機 IP 位址");
@@ -40,6 +48,8 @@ internal sealed class CollectorOptions
     public HF811Collector.Settings ToCore() => new()
     {
         Mode = Mode,
+        HidPath = HidPath, ComPort = ComPort, BaudRate = BaudRate, DataBits = DataBits,
+        Parity = Parity, StopBits = StopBits, HidSuffix = HidSuffix, AdditionalSources = AdditionalSources,
         Host = Host,
         Port = Port,
         DeviceId = DeviceId,
