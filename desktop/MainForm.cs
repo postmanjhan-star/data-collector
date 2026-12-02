@@ -347,6 +347,7 @@ internal sealed partial class MainForm : Form
             _store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
             _syncAgent = new SyncAgent(cfg, _store);
             _apiRunningPort = cfg.ApiPort;
+            ScannerRuntime.Clear();
             _collectorCts = new CancellationTokenSource();
             var task = RunWorkersAsync(cfg, _store, _syncAgent, _collectorCts);
             _collectorTask = task;

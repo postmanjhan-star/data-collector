@@ -135,6 +135,7 @@ internal sealed class HidScannerWindow : NativeWindow, IDisposable
         if (!RawKeyboard.RegisterRawInputDevices(new[] { registration }, 1, (uint)Marshal.SizeOf<RawKeyboard.Registration>()))
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         _registered = true;
+        foreach (var cfg in _sources) ScannerRuntime.Set(cfg.DeviceId, "Waiting");
         RefreshDevices();
         _timer.Tick += (_, _) =>
         {
@@ -159,6 +160,7 @@ internal sealed class HidScannerWindow : NativeWindow, IDisposable
             if (!devices.TryGetValue(old, out var path) || !string.Equals(path, _bound[old].Config.HidPath, StringComparison.OrdinalIgnoreCase))
             {
                 AppLog.WriteLine($"[Collector] Scanner disconnected: {_bound[old].Config.DeviceId}");
+                ScannerRuntime.Set(_bound[old].Config.DeviceId, "Waiting");
                 _bound.Remove(old);
             }
         foreach (var (handle, path) in devices)
@@ -167,6 +169,7 @@ internal sealed class HidScannerWindow : NativeWindow, IDisposable
             var cfg = _sources.FirstOrDefault(s => string.Equals(s.HidPath, path, StringComparison.OrdinalIgnoreCase));
             if (cfg == null) continue;
             _bound.Add(handle, (cfg, new HidFrame()));
+            ScannerRuntime.Set(cfg.DeviceId, "Connected");
             AppLog.WriteLine($"[Collector] Scanner connected: {cfg.DeviceId} / USB HID");
         }
     }

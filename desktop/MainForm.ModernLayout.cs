@@ -149,8 +149,8 @@ internal sealed partial class MainForm
         _networkNote.Font = new Font("Microsoft JhengHei UI", 9f);
         _networkNote.TextAlign = ContentAlignment.MiddleLeft;
         connection.Controls.Add(_networkNote, 0, 2);
-        var link = MLink("搜尋掃描器  →");
-        link.Click += (_, _) => ShowDiscovery();
+        var link = MLink("逐設備統計  →");
+        link.Click += (_, _) => ShowDeviceStats();
         connection.Controls.Add(link, 1, 1);
         connectionCard.Controls.Add(connection);
         grid.Controls.Add(connectionCard, 0, 0);

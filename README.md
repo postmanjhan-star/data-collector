@@ -125,3 +125,5 @@ cd data-collector
 - 額外掃描器可由設備設定中的 JSON 編輯器加入，每台 DeviceId 與端點須唯一；共享 SQLite、同步與去重時間設定，去重依 DeviceId 區隔。
 - HID raw_hex 是解碼後 UTF-8 條碼，不是原始 USB 封包。Console Collector 僅支援 TCP/Serial。
 - CI 測試驗證設定、HID 解碼與封包邏輯，不取代 Windows 10 實機、不同鍵盤配置與 COM 熱插拔驗收。安裝前請備份本機資料。
+
+- 概覽的「逐設備統計」顯示設定中設備狀態及各 DeviceId 的歷史總數、有效、重複、NOREAD 與最後收碼時間。

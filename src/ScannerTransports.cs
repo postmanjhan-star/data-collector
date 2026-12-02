@@ -76,11 +76,34 @@ public sealed class ScannerSource
         cfg.ValidateSources();
         if (cfg.Sources().Count != 2 || cfg.Sources()[1].HidPath != "test-path")
             throw new Exception("Source expansion failed");
+        var folder = Path.Combine(Path.GetTempPath(), "collector-device-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using var store = new ScanStore(Path.Combine(folder, "test.sqlite3"), 2000, "NOREAD");
+            var bytes = System.Text.Encoding.UTF8.GetBytes("SAME");
+            store.Save(bytes, "one", "serial:COM3");
+            store.Save(bytes, "two", "hid:test");
+            store.Save(bytes, "one", "serial:COM3");
+            var stats = store.StatsByDevice();
+            if (stats.Count != 2 || stats[0].Duplicates != 1 || stats[1].Duplicates != 0)
+                throw new Exception("Per-device dedup/statistics failed");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
         cfg.AdditionalSources.Add(new ScannerSource { Mode = "serial", ComPort = "COM3", DeviceId = "duplicate" });
         try { cfg.ValidateSources(); }
         catch (ArgumentException) { return; }
         throw new Exception("Duplicate endpoint accepted");
     }
+}
+
+public static class ScannerRuntime
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> States =
+        new(StringComparer.OrdinalIgnoreCase);
+    public static void Set(string deviceId, string status) => States[deviceId] = status;
+    public static string Get(string deviceId) => States.TryGetValue(deviceId, out var value) ? value : "Waiting";
+    public static void Clear() => States.Clear();
 }
 
 public static class ScannerWorkers
@@ -120,8 +143,10 @@ public static class SerialScanner
                 using var port = new SerialPort(cfg.ComPort, cfg.BaudRate, Enum.Parse<Parity>(cfg.Parity),
                     cfg.DataBits, Enum.Parse<StopBits>(cfg.StopBits))
                 { ReadTimeout = Math.Min(100, cfg.IdleGapMs), Handshake = Handshake.None };
+                ScannerRuntime.Set(cfg.DeviceId, "Connecting");
                 AppLog.WriteLine($"[Collector] Connecting to {cfg.DeviceId} / {cfg.ComPort}");
                 port.Open();
+                ScannerRuntime.Set(cfg.DeviceId, "Connected");
                 AppLog.WriteLine($"[Collector] Scanner connected: {cfg.DeviceId} / {cfg.ComPort}");
                 var bytes = new byte[2048];
                 var framer = cfg.Framing == "idle" ? null : new BarcodeFramer(cfg.Framing);
@@ -156,6 +181,7 @@ public static class SerialScanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
             { AppLog.WriteLine($"[Collector] Connection error: {cfg.DeviceId} / {cfg.ComPort}: {ex.Message}"); }
+            ScannerRuntime.Set(cfg.DeviceId, "Waiting");
             if (token.WaitHandle.WaitOne(cfg.ReconnectMs)) break;
         }
     }

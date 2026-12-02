@@ -279,6 +279,26 @@ public sealed partial class ScanStore : IDisposable
             return new { total = r.GetInt64(0), duplicates = r.GetInt64(1), no_reads = r.GetInt64(2), accepted = r.GetInt64(3) };
         }
     }
+    public sealed record DeviceStatistics(string DeviceId, long Total, long Accepted, long Duplicates, long NoReads, string LastScanUtc);
+    public IReadOnlyList<DeviceStatistics> StatsByDevice()
+    {
+        lock (_gate)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = """
+                SELECT device_id, COUNT(*),
+                    COALESCE(SUM(CASE WHEN is_duplicate=0 AND is_no_read=0 THEN 1 ELSE 0 END),0),
+                    COALESCE(SUM(is_duplicate),0), COALESCE(SUM(is_no_read),0),
+                    COALESCE(MAX(received_at_utc),'')
+                FROM scans GROUP BY device_id ORDER BY device_id
+                """;
+            using var r = cmd.ExecuteReader();
+            var result = new List<DeviceStatistics>();
+            while (r.Read())
+                result.Add(new DeviceStatistics(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetString(5)));
+            return result;
+        }
+    }
     public object Events(int limit)
     {
         lock (_gate)
@@ -315,6 +335,7 @@ public static class CollectorRunner
             IPAddress addr = IPAddress.Parse(cfg.Host);
             var server = new TcpListener(addr, cfg.Port);
             server.Start();
+            ScannerRuntime.Set(cfg.DeviceId, "Listening");
             AppLog.WriteLine($"[Collector] Listening on {addr}:{cfg.Port}");
             try
             {
@@ -334,7 +355,7 @@ public static class CollectorRunner
                     }, token);
                 }
             }
-            finally { server.Stop(); }
+            finally { server.Stop(); ScannerRuntime.Set(cfg.DeviceId, "Stopped"); }
         }
         else
         {
@@ -343,14 +364,17 @@ public static class CollectorRunner
                 try
                 {
                     using var tcp = new TcpClient();
+                    ScannerRuntime.Set(cfg.DeviceId, "Connecting");
                     AppLog.WriteLine($"[Collector] Connecting to {cfg.Host}:{cfg.Port}");
                     await tcp.ConnectAsync(cfg.Host, cfg.Port, token);
+                    ScannerRuntime.Set(cfg.DeviceId, "Connected");
                     AppLog.WriteLine("[Collector] Scanner connected");
                     await ReadAsync(tcp.GetStream(), cfg, store, $"{cfg.Host}:{cfg.Port}", token);
                     AppLog.WriteLine("[Collector] Scanner disconnected");
                 }
                 catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
                 { AppLog.WriteLine($"[Collector] Connection error: {ex.Message}"); }
+                ScannerRuntime.Set(cfg.DeviceId, "Waiting");
                 await Task.Delay(cfg.ReconnectMs, token);
             }
         }
