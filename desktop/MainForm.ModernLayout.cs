@@ -16,7 +16,6 @@ internal sealed partial class MainForm
         BackColor = Color.White, ForeColor = Color.FromArgb(63, 80, 103),
         Font = new Font("Consolas", 9.25f)
     };
-    private readonly Button _discover = new() { Text = "⌕  搜尋掃描器" };
     private readonly Button _overviewTab = NavButton("概覽");
     private readonly Button _settingsTab = NavButton("設備設定");
     private readonly Button _logsTab = NavButton("運作日誌");
@@ -74,24 +73,20 @@ internal sealed partial class MainForm
         header.Controls.Add(_status, 2, 0);
         root.Controls.Add(header, 0, 0);
 
-        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0, 4, 0, 9) };
+        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, Margin = new Padding(0, 4, 0, 9) };
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 184));
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 106));
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 184));
-        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 174));
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         PrepareAction(_start, "▶  啟動收集", BlueModern);
         PrepareAction(_stop, "■  停止", Color.FromArgb(110, 128, 152));
         PrepareAction(_simulate, "◉  模擬掃描", Color.FromArgb(21, 142, 142));
-        PrepareAction(_discover, "⌕  搜尋掃描器", Color.White, BlueModern);
         _start.Click += (_, _) => StartCollector();
         _stop.Click += async (_, _) => await StopCollectorAsync();
         _simulate.Click += async (_, _) => await ToggleSimulatorAsync();
-        _discover.Click += (_, _) => ShowDiscovery();
         actions.Controls.Add(_start, 0, 0);
         actions.Controls.Add(_stop, 1, 0);
         actions.Controls.Add(_simulate, 2, 0);
-        actions.Controls.Add(_discover, 3, 0);
         root.Controls.Add(actions, 0, 1);
 
         var nav = new FlowLayoutPanel
@@ -223,6 +218,9 @@ internal sealed partial class MainForm
         left.Margin = new Padding(0, 0, 10, 8);
         var leftGrid = SettingsGrid();
         AddModernField(leftGrid, "連線模式", _mode);
+        var discover = MButton("搜尋掃描器", BlueModern, true);
+        discover.Click += (_, _) => ShowDiscovery();
+        AddModernField(leftGrid, "裝置探索", discover);
         AddModernField(leftGrid, "Scanner IP / Host", _host);
         AddModernField(leftGrid, "TCP Port", _port);
         AddModernField(leftGrid, "設備代號", _device);
@@ -238,9 +236,6 @@ internal sealed partial class MainForm
         extra.Click += (_, _) => EditAdditionalSources();
         AddModernField(leftGrid, "多設備", extra);
         _mode.SelectedIndexChanged += (_, _) => { UpdateTransportFields(); UpdateConnectionLine(); };
-        var discover = MButton("搜尋所選通訊介面", BlueModern, true);
-        discover.Click += (_, _) => ShowDiscovery();
-        AddModernField(leftGrid, "裝置探索", discover);
         left.Controls.Add(leftGrid, 0, 1);
         content.Controls.Add(left, 0, 0);
 
@@ -345,10 +340,11 @@ internal sealed partial class MainForm
         if (mode is "hid" or "serial")
         {
             using var usb = new UsbDiscoveryDialog(mode);
-            if (usb.ShowDialog(this) == DialogResult.OK && usb.Selected is string path)
+            if (usb.ShowDialog(this) == DialogResult.OK && usb.Selected is UsbDeviceCandidate selected)
             {
-                if (mode == "hid") _hidPath.Text = path;
-                else _comPort.Text = path;
+                _mode.SelectedItem = selected.Mode;
+                if (selected.Mode == "hid") _hidPath.Text = selected.Binding;
+                else _comPort.Text = selected.Binding;
                 UpdateConnectionLine();
                 SwitchPage(1);
             }

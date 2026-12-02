@@ -22,6 +22,7 @@ internal static class Program
                 DiscoverySelfTest.Run();
                 HF811Collector.ScannerSource.SelfTest();
                 HidScannerWindow.SelfTest();
+                UsbDeviceDiscovery.SelfTest();
                 using var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 if (icon is null) throw new InvalidOperationException("Desktop icon not embedded");
                 return 0;
