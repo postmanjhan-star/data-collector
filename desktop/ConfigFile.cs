@@ -4,6 +4,7 @@ namespace HF811Collector.Desktop;
 
 internal sealed class CollectorOptions
 {
+    public HF811Collector.EdgeOptions Edge { get; set; } = new();
     public string Mode { get; set; } = "connect";
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 55256;
@@ -35,10 +36,12 @@ internal sealed class CollectorOptions
         if (string.IsNullOrWhiteSpace(NoReadValue)) throw new ArgumentException("請輸入 NOREAD 代表值");
         HF811Collector.ServerSyncSettings.Validate(SyncEnabled, CollectorId, ServerUrl,
             SyncIntervalSeconds, SyncBatchSize);
+        Edge.Validate(ToCore());
     }
 
     public HF811Collector.Settings ToCore() => new()
     {
+        Edge = Edge,
         Mode = Mode,
         Host = Host,
         Port = Port,

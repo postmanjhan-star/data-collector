@@ -252,12 +252,14 @@ internal sealed partial class MainForm : Form
         _dedup.Value = Math.Clamp(cfg.DedupWindowMs, 0, 600000);
         _reconnect.Value = Math.Clamp(cfg.ReconnectMs, 1, 600000);
         _idleGap.Value = Math.Clamp(cfg.IdleGapMs, 1, 600000);
+        _edge = cfg.Edge;
         ApplySyncSettings(cfg);
         UpdateConnectionLine();
     }
 
     private CollectorOptions ReadForm() => new()
     {
+        Edge = _edge,
         Mode = _mode.SelectedItem?.ToString() ?? "connect",
         Host = _host.Text.Trim(),
         Port = (int)_port.Value,
@@ -311,6 +313,9 @@ internal sealed partial class MainForm : Form
         try
         {
             var cfg = ConfigFile.Load().ToCore();
+            EdgeRuntime.Prepare(cfg);
+            _runningTestMode = cfg.Edge.TestMode;
+            _runningMqtt = cfg.Edge.MqttEnabled;
             _collectorMutex = new Mutex(false, "HF811Collector-Collector", out bool first);
             if (!first)
             {
@@ -322,18 +327,26 @@ internal sealed partial class MainForm : Form
             }
 
             _store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
+            if (cfg.Edge.Devices.Any(d => d.Kind == "hid"))
+                _rawKeyboard = new RawKeyboardWindow(cfg.Edge.Devices, (d, code) =>
+                {
+                    _store?.Save(System.Text.Encoding.UTF8.GetBytes(code), d.DeviceId, d.Endpoint);
+                    SetStatus($"已收碼：{d.DeviceId}", Success);
+                });
             _syncAgent = new SyncAgent(cfg, _store);
             _apiRunningPort = cfg.ApiPort;
             _collectorCts = new CancellationTokenSource();
             var task = RunWorkersAsync(cfg, _store, _syncAgent, _collectorCts);
             _collectorTask = task;
-            SetStatus("正在連線", Warning);
+            SetStatus(cfg.Edge.TestMode ? "測試模式 · 收集中" : "正式模式 · 收集中", Warning);
             AppendLog("Collector 已啟動，正在等待掃描器資料。");
             UpdateButtons();
             _ = WatchCollectorAsync(task);
         }
         catch (Exception ex)
         {
+            _rawKeyboard?.Dispose();
+            _rawKeyboard = null;
             _collectorCts?.Dispose();
             _collectorCts = null;
             _syncAgent?.Dispose();
@@ -351,11 +364,12 @@ internal sealed partial class MainForm : Form
     private static async Task RunWorkersAsync(Settings cfg, ScanStore store, SyncAgent sync, CancellationTokenSource cts)
     {
         Task api = LocalApi.RunAsync(store, cfg.ApiPort, cts.Token);
-        Task receiver = CollectorRunner.RunAsync(cfg, store, cts.Token);
+        Task receiver = EdgeRuntime.RunInputsAsync(cfg, store, cts.Token);
+        Task mqtt = MqttTransport.RunAsync(cfg, store, cts.Token);
         Task uploader = sync.RunAsync(cts.Token);
         try
         {
-            var finished = await Task.WhenAny(api, receiver, uploader);
+            var finished = await Task.WhenAny(api, receiver, uploader, mqtt);
             if (!cts.IsCancellationRequested)
             {
                 await finished;
@@ -365,7 +379,7 @@ internal sealed partial class MainForm : Form
         finally
         {
             cts.Cancel();
-            try { await Task.WhenAll(api, receiver, uploader); }
+            try { await Task.WhenAll(api, receiver, uploader, mqtt); }
             catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         }
     }
@@ -384,6 +398,8 @@ internal sealed partial class MainForm : Form
         _stopping = true;
         UpdateButtons();
         var cts = _collectorCts;
+        _rawKeyboard?.Dispose();
+        _rawKeyboard = null;
         cts.Cancel();
         try { if (_collectorTask != null) await _collectorTask; }
         catch (OperationCanceledException) { }
@@ -408,6 +424,11 @@ internal sealed partial class MainForm : Form
     private async Task ToggleSimulatorAsync()
     {
         if (_simulatorCts != null) { await StopSimulatorAsync(); return; }
+        if (!_edge.TestMode || !_edge.PrimaryTcpEnabled || (_collectorCts != null && !_runningTestMode))
+        {
+            MessageBox.Show("模擬掃描僅限測試模式與主 TCP 設備。請停止 Collector 後切換。");
+            return;
+        }
         if (_host.Text.Trim() != "127.0.0.1" || _mode.SelectedItem?.ToString() != "connect")
         {
             MessageBox.Show("本機模擬掃描器使用 127.0.0.1。\n請先將連線模式設為 connect、Host 設為 127.0.0.1，再儲存設定。",
@@ -466,10 +487,14 @@ internal sealed partial class MainForm : Form
             _duplicates.Text = r.GetProperty("duplicates").GetInt64().ToString("N0");
             _noReads.Text = r.GetProperty("no_reads").GetInt64().ToString("N0");
             RefreshSyncDisplay();
+            if (_runningMqtt)
+            {
+                var mqtt = _store.MqttCounts();
+                _syncStatusText.Text = $"MQTT Broker 確認 {mqtt.Delivered:N0} 筆，待傳 {mqtt.Pending:N0} 筆（非 MES ACK）";
+            }
             using var entries = JsonDocument.Parse(JsonSerializer.Serialize(_store.Events(1)));
             var rows = entries.RootElement.GetProperty("events");
-            if (rows.GetArrayLength() > 0)
-                _lastCode.Text = rows[0].GetProperty("barcode").GetString() ?? "—";
+            _lastCode.Text = rows.GetArrayLength() > 0 ? rows[0].GetProperty("barcode").GetString() ?? "—" : "尚無掃描紀錄";
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
@@ -533,7 +558,7 @@ internal sealed partial class MainForm : Form
         _start.Enabled = !started && !_stopping;
         _stop.Enabled = started && !_stopping;
         _simulate.Text = _simulatorCts == null ? "◉  開始模擬掃描" : "■  停止模擬";
-        _syncNow.Enabled = started && !_stopping && _syncEnabled.Checked;
+        _syncNow.Enabled = started && !_stopping && _syncAgent?.Enabled == true;
     }
 
     private void RestoreWindow()

@@ -89,7 +89,11 @@ public sealed partial class ScanStore
         tx.Commit();
     }
 
-    public IReadOnlyList<UploadEvent> PendingBatch(int limit)
+    public IReadOnlyList<UploadEvent> PendingBatch(int limit) => PendingEvents(limit, false);
+
+    public IReadOnlyList<UploadEvent> PendingMqttBatch(int limit) => PendingEvents(limit, true);
+
+    private IReadOnlyList<UploadEvent> PendingEvents(int limit, bool mqtt)
     {
         lock (_gate)
         {
@@ -97,8 +101,7 @@ public sealed partial class ScanStore
             cmd.CommandText = """
                 SELECT event_id, device_id, barcode, received_at_utc, raw_hex, source_address,
                        is_duplicate, is_no_read FROM scans
-                WHERE sync_status='pending' ORDER BY id LIMIT $limit
-                """;
+                """ + (mqtt ? " WHERE NOT EXISTS (SELECT 1 FROM mqtt_delivered m WHERE m.event_id=scans.event_id)" : " WHERE sync_status='pending'") + " ORDER BY id LIMIT $limit";
             cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
             using var reader = cmd.ExecuteReader();
             var events = new List<UploadEvent>();
