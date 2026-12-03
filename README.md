@@ -1,3 +1,26 @@
+# Data Collector v2.0（預覽分支）
+
+Windows 10 x64 多設備收集器；保留 HF811 TCP、HTTP Receiver 與本機 API。**此版本需完成 CI 與實際硬體驗收後才可部署。**
+
+## 新版操作
+- 設備設定 → 連線與設備 → USB / COM / 多設備設定。可關閉原主 TCP，加入 USB HID（鍵盤模擬）、COM（8N1）與多台 TCP connect/listen 設備。USB/COM 候選每 1.5 秒刷新，拔插後狀態更新；HID 鍵盤介面並不等於掃碼槍，請選取正確路徑，使用 US keyboard layout 與 Enter/Tab 尾碼實際驗證。未選取的鍵盤輸入不儲存。
+- 上下掃請為兩個設備設定唯一 DeviceId 與 top/bottom 角色；各自獨立收碼、去重，不依時間猜測配對。SODA 端必須依實際過站／板號規則處理關聯，HTTP 可用 device_id 對應角色。
+- 原本搜尋 TCP 裝置位於設備設定；只證實候選 Port，並非設備型號識別。HF811 請核對 IP、Port、Client/Server 與實際尾碼。
+- 初次升級預設測試模式；以既有 SQLite 路徑作為基準衍生 .v2-test.sqlite3 / .v2-production.sqlite3，舊檔原地保留、不遷移或自動補傳。確認設備與傳輸配置後手動切正式模式。
+- 清空測試資料：停止 Collector 與模擬器後按設備設定的清空測試資料，僅刪除本機測試 scans、MQTT 確認紀錄及待傳佇列；正式／舊版與已傳送至下游的資料不受影響。運作日誌仍保留；不會撤銷 Broker／下游收到的事件。
+- 測試模式禁用 HTTP 同步。MQTT 可選擇啟用，使用 test Topic；正式模式請擇一 HTTP / MQTT。HTTP 與 MQTT 使用獨立確認狀態，切換傳輸可能重播先前事件，消費端必須依 event_id 冪等。
+
+## MQTT
+設備設定 → USB / COM / 多設備設定 → MQTT Host / Port / TLS / Username / Password / Topic prefix。密碼以 Windows DPAPI 儲存。TLS 預設開啟，明文僅在受管控的內網明確確認使用。測試連線只測 Broker 連線，不測訂閱／業務 ACK。
+
+Topic: `factory/collector/{test|production}/{collector_id}/scan`，另有 `/status`（retained online/offline、LWT）及 `/heartbeat`。Scan 不 retain；QoS 1，SQLite 持久化，PUBACK 後獨立標記 broker delivered；下游須去重，PUBACK 不代表過站成功。
+
+Scan JSON: `{"schema_version":1,"collector_id":"LINE01","environment":"production","device_role":"top","scan":{"event_id":"UUID","device_id":"SCANNER-TOP","barcode":"PCB001","received_at_utc":"...","raw_hex":"...","source_address":"...","is_duplicate":false,"is_no_read":false}}`
+
+Windows 安裝檔由 [GitHub Actions](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml) 產出，保持既有安裝路徑及 AppId。安裝前備份本機資料；無簽章的安裝檔依公司 IT 政策處理。請勿把 CI 驗收當作 HF811、USB 或上下掃實機驗收。
+
+---
+
 # HF811 Collector — 使用手冊（v1.5）
 
 Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，透過 TCP 接收 Honeywell HF811 的條碼，**先存本機 SQLite**，可再經 HTTPS 自動同步到公司的 **Python FastAPI 或 PHP** 伺服器。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**

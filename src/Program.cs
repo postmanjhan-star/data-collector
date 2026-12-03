@@ -71,6 +71,7 @@ public static class AppLog
 
 public sealed class Settings
 {
+    public EdgeOptions Edge { get; set; } = new();
     public string Mode { get; set; } = "connect";
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 55256;
@@ -201,6 +202,7 @@ public sealed partial class ScanStore : IDisposable
             );
             CREATE INDEX IF NOT EXISTS idx_scans_received ON scans(received_at_utc);
             CREATE INDEX IF NOT EXISTS idx_scans_barcode ON scans(barcode);
+            CREATE TABLE IF NOT EXISTS mqtt_delivered(event_id TEXT PRIMARY KEY, delivered_at_utc TEXT NOT NULL);
             """;
         cmd.ExecuteNonQuery();
         UpgradeSyncSchema();
@@ -286,25 +288,28 @@ public static class CollectorRunner
             var server = new TcpListener(addr, cfg.Port);
             server.Start();
             AppLog.WriteLine($"[Collector] Listening on {addr}:{cfg.Port}");
+            var clients = new List<Task>();
             try
             {
                 while (!token.IsCancellationRequested)
                 {
                     var client = await server.AcceptTcpClientAsync(token);
-                    _ = Task.Run(async () =>
+                    clients.RemoveAll(t => t.IsCompletedSuccessfully);
+                    clients.Add(Task.Run(async () =>
                     {
                         using (client)
                         {
                             string source = client.Client.RemoteEndPoint?.ToString() ?? "unknown";
                             AppLog.WriteLine($"[Collector] Connected: {source}");
                             try { await ReadAsync(client.GetStream(), cfg, store, source, token); }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
                             catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
                             { AppLog.WriteLine($"[Collector] Client error: {ex.Message}"); }
                         }
-                    }, token);
+                    }));
                 }
             }
-            finally { server.Stop(); }
+            finally { server.Stop(); await Task.WhenAll(clients); }
         }
         else
         {
@@ -539,6 +544,7 @@ public static class SelfTest
                     throw new Exception("SQLite / dedup / no-read test failed");
             }
             SyncSelfTest.Run();
+            EdgeSelfTest.Run();
             Console.WriteLine("SELFTEST PASS: TCP framing, SQLite, duplicate marking and NOREAD.");
             return 0;
         }
@@ -659,19 +665,23 @@ public static class Program
             string configPath = SimulatorRunner.Arg(args, "--config", Path.Combine(dataDir, "config.json"));
             ConfigBootstrap.EnsureWhenDefault(configPath);
             Settings cfg = Settings.Load(configPath);
+            cfg.Edge.Validate(cfg);
+            if (cfg.Edge.Devices.Any(d => d.Kind == "hid")) throw new InvalidOperationException("HID requires the Desktop GUI.");
+            EdgeRuntime.Prepare(cfg);
             using var store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
             var api = LocalApi.RunAsync(store, cfg.ApiPort, stop.Token);
-            var collector = CollectorRunner.RunAsync(cfg, store, stop.Token);
+            var collector = EdgeRuntime.RunInputsAsync(cfg, store, stop.Token);
+            var mqtt = MqttTransport.RunAsync(cfg, store, stop.Token);
             using var sync = new SyncAgent(cfg, store);
             var syncTask = sync.RunAsync(stop.Token);
             // If any worker exits unexpectedly, stop the other workers instead of hiding a fault.
-            var finished = await Task.WhenAny(api, collector, syncTask);
+            var finished = await Task.WhenAny(api, collector, syncTask, mqtt);
             if (!stop.IsCancellationRequested)
             {
                 AppLog.WriteLine("[Collector] A worker terminated; shutting down.");
                 stop.Cancel();
             }
-            try { await Task.WhenAll(api, collector, syncTask); }
+            try { await Task.WhenAll(api, collector, syncTask, mqtt); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             // Preserve failures from a completed worker (a fault must not look successful).
             if (finished.IsFaulted) await finished;

@@ -64,7 +64,7 @@ internal sealed partial class MainForm
         var titles = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, Margin = Padding.Empty };
         titles.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         titles.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        titles.Controls.Add(MLabel("HF811 Collector", 21, true, InkModern), 0, 0);
+        titles.Controls.Add(MLabel("Data Collector v2", 21, true, InkModern), 0, 0);
         titles.Controls.Add(MLabel("產線設備連線  /  條碼資料收集與診斷", 9.5f, false, MutedModern), 0, 1);
         header.Controls.Add(titles, 1, 0);
         _status.AutoSize = false;
@@ -91,7 +91,7 @@ internal sealed partial class MainForm
         actions.Controls.Add(_start, 0, 0);
         actions.Controls.Add(_stop, 1, 0);
         actions.Controls.Add(_simulate, 2, 0);
-        actions.Controls.Add(_discover, 3, 0);
+        // Discovery is now located under 連線與設備 instead of the global action bar.
         root.Controls.Add(actions, 0, 1);
 
         var nav = new FlowLayoutPanel
@@ -223,6 +223,9 @@ internal sealed partial class MainForm
         left.Margin = new Padding(0, 0, 10, 8);
         var leftGrid = SettingsGrid();
         AddModernField(leftGrid, "連線模式", _mode);
+        var edge = MButton("USB / COM / 多設備設定", BlueModern, true);
+        edge.Click += (_, _) => ShowEdgeSettings();
+        AddModernField(leftGrid, "設備管理", edge);
         AddModernField(leftGrid, "Scanner IP / Host", _host);
         AddModernField(leftGrid, "TCP Port", _port);
         AddModernField(leftGrid, "設備代號", _device);
@@ -250,6 +253,10 @@ internal sealed partial class MainForm
         save.Dock = DockStyle.Left;
         save.Click += (_, _) => SaveSettings();
         content.Controls.Add(save, 0, 1);
+        var clearTest = MButton("清空測試資料", Color.FromArgb(179,107,22));
+        clearTest.Click += (_, _) => ClearTestingData();
+        clearTest.Dock = DockStyle.Left;
+        content.Controls.Add(clearTest, 1, 1);
         var note = MLabel("注意：TCP 搜尋不能識別設備型號，也不會修改 Honeywell 韌體設定。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
         content.Controls.Add(note, 0, 2);
@@ -307,7 +314,7 @@ internal sealed partial class MainForm
 
     private void UpdateConnectionLine()
     {
-        _connectionLine.Text = $"{_host.Text.Trim()}  :  {_port.Value}";
+        _connectionLine.Text = $"{(_edge.TestMode ? "測試" : "正式")}設定 · " + (_edge.PrimaryTcpEnabled ? $"{_host.Text.Trim()} : {_port.Value}" : "主 TCP 停用") + $" · 額外設備 {_edge.Devices.Count}";
         _networkNote.Text = _mode.SelectedItem?.ToString() == "listen"
             ? "TCP Client 模式 · Collector 在本機監聽，等待掃描器主動連入"
             : "TCP Server 模式 · Collector 主動連線至掃描器";

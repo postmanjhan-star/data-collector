@@ -1,0 +1,120 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using MQTTnet;
+using MQTTnet.Client;
+using MQTTnet.Protocol;
+
+namespace HF811Collector;
+
+public static class MqttSecrets
+{
+    static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HF811Collector", "mqtt-password.dpapi");
+    public static bool HasPassword => File.Exists(FileName);
+    public static void Save(string value)
+    {
+        byte[] raw = Encoding.UTF8.GetBytes(value);
+        string tmp = FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FileName)!);
+            File.WriteAllBytes(tmp, ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser));
+            File.Move(tmp, FileName, true);
+        }
+        finally { CryptographicOperations.ZeroMemory(raw); if (File.Exists(tmp)) File.Delete(tmp); }
+    }
+    public static string Read()
+    {
+        if (!HasPassword) return "";
+        var raw = ProtectedData.Unprotect(File.ReadAllBytes(FileName), null, DataProtectionScope.CurrentUser);
+        try { return Encoding.UTF8.GetString(raw); } finally { CryptographicOperations.ZeroMemory(raw); }
+    }
+    public static void Clear() { if (File.Exists(FileName)) File.Delete(FileName); }
+}
+public static class MqttTransport
+{
+    static string Root(Settings cfg) => $"{cfg.Edge.MqttPrefix}/{(cfg.Edge.TestMode ? "test" : "production")}/{cfg.CollectorId}";
+    static MqttClientOptions Options(Settings cfg, bool probe = false)
+    {
+        var e = cfg.Edge;
+        var b = new MqttClientOptionsBuilder().WithTcpServer(e.MqttHost,e.MqttPort)
+            .WithClientId(cfg.CollectorId + (e.TestMode ? "-test" : "-prod") + (probe ? "-probe-" + Guid.NewGuid().ToString("N")[..8] : ""))
+            .WithKeepAlivePeriod(TimeSpan.FromSeconds(30)).WithCleanSession();
+        if (e.MqttTls) b.WithTlsOptions(t => t.UseTls());
+        if (!string.IsNullOrEmpty(e.MqttUsername)) b.WithCredentials(e.MqttUsername, MqttSecrets.Read());
+        if (!probe) b.WithWillTopic(Root(cfg)+"/status").WithWillPayload("offline")
+            .WithWillRetain(true).WithWillQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce);
+        return b.Build();
+    }
+    static async Task PublishAsync(IMqttClient client, string topic, string payload, bool retain, CancellationToken token)
+    {
+        var msg = new MqttApplicationMessageBuilder().WithTopic(topic).WithPayload(payload)
+            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce).WithRetainFlag(retain).Build();
+        var result = await client.PublishAsync(msg, token);
+        if ((int)result.ReasonCode >= 128) throw new IOException($"MQTT publish rejected: {result.ReasonCode}");
+    }
+    public static async Task ProbeAsync(Settings cfg, CancellationToken token)
+    {
+        using var client = new MqttFactory().CreateMqttClient();
+        var result = await client.ConnectAsync(Options(cfg, true), token);
+        if ((int)result.ResultCode != 0) throw new IOException($"MQTT connect rejected: {result.ResultCode}");
+        await client.DisconnectAsync(new MqttClientDisconnectOptions(), token);
+    }
+    public static async Task RunAsync(Settings cfg, ScanStore store, CancellationToken token)
+    {
+        if (!cfg.Edge.MqttEnabled) { await Task.Delay(Timeout.Infinite, token); return; }
+        string root = Root(cfg);
+        int failures = 0;
+        while (!token.IsCancellationRequested)
+        {
+            using var client = new MqttFactory().CreateMqttClient();
+            try
+            {
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                    var result = await client.ConnectAsync(Options(cfg), timeout.Token);
+                    if ((int)result.ResultCode != 0) throw new IOException($"MQTT connect rejected: {result.ResultCode}");
+                    await PublishAsync(client, root+"/status", "online", true, timeout.Token);
+                }
+                AppLog.WriteLine($"[MQTT] Connected ({(cfg.Edge.TestMode ? "TEST" : "PRODUCTION")})");
+                DateTimeOffset nextHeartbeat = DateTimeOffset.MinValue;
+                while (!token.IsCancellationRequested && client.IsConnected)
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                    if (DateTimeOffset.UtcNow >= nextHeartbeat)
+                    {
+                        await PublishAsync(client, root+"/heartbeat", DateTimeOffset.UtcNow.ToString("O"), false, timeout.Token);
+                        nextHeartbeat = DateTimeOffset.UtcNow.AddSeconds(30);
+                    }
+                    foreach (var e in store.PendingMqttBatch(25))
+                    {
+                        string payload = JsonSerializer.Serialize(new { schema_version=1, collector_id=cfg.CollectorId,
+                            environment=cfg.Edge.TestMode ? "test" : "production", device_role=cfg.Edge.RoleOf(e.DeviceId,cfg.DeviceId), scan=e });
+                        await PublishAsync(client, root+"/scan", payload, false, timeout.Token);
+                        store.MarkMqttDelivered(e.EventId); // Broker PUBACK only; not MES confirmation.
+                    }
+                    failures = 0;
+                    await Task.Delay(250, token);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { failures = Math.Min(6, failures+1); AppLog.WriteLine($"[MQTT] Retry: {ex.GetType().Name}"); }
+            finally
+            {
+                if (client.IsConnected)
+                {
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        await PublishAsync(client, root+"/status", "offline", true, timeout.Token);
+                        await client.DisconnectAsync(new MqttClientDisconnectOptions(), timeout.Token);
+                    }
+                    catch { /* Broker LWT handles unexpected disconnection. */ }
+                }
+            }
+            if (!token.IsCancellationRequested) await Task.Delay(TimeSpan.FromSeconds(Math.Min(60, 1 << failures)), token);
+        }
+    }
+}
