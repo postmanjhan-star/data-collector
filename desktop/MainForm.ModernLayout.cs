@@ -68,7 +68,7 @@ internal sealed partial class MainForm
         title.Name = "AppHeading";
         title.AutoSize = true;
         title.Margin = new Padding(0, 5, 0, 4);
-        var subtitle = MLabel("HF811 原始掃描採集 / SQLite / HTTP 或 MQTT", 9.5f, false, MutedModern);
+        var subtitle = MLabel("原始掃描採集 / SQLite / HTTP 或 MQTT", 9.5f, false, MutedModern);
         subtitle.Name = "AppSubtitle";
         subtitle.AutoSize = true;
         subtitle.Margin = new Padding(0, 0, 0, 8);
@@ -89,11 +89,11 @@ internal sealed partial class MainForm
         PrepareAction(_start, "▶  啟動收集", BlueModern);
         PrepareAction(_stop, "■  停止", Color.FromArgb(110, 128, 152));
         PrepareAction(_simulate, "模擬掃描", Color.White, InkModern);
-        PrepareAction(_discover, "⌕  搜尋掃描器", Color.White, BlueModern);
+        PrepareAction(_discover, "設備設定", Color.White, BlueModern);
         _start.Click += (_, _) => StartCollector();
         _stop.Click += async (_, _) => await StopCollectorAsync();
         _simulate.Click += async (_, _) => await ToggleSimulatorAsync();
-        _discover.Click += (_, _) => ShowDiscovery();
+        _discover.Click += (_, _) => SwitchPage(1);
         actions.Controls.Add(_start, 0, 0);
         actions.Controls.Add(_stop, 1, 0);
         actions.Controls.Add(_simulate, 2, 0);
@@ -241,12 +241,14 @@ internal sealed partial class MainForm
         left.Margin = new Padding(0, 0, 10, 8);
         var leftGrid = SettingsGrid();
         AddModernField(leftGrid, "連線模式", _mode);
+        var discover = MButton("搜尋 TCP 候選裝置", BlueModern, true);
+        discover.Name = "DiscoverTcp";
+        discover.Click += (_, _) => ShowDiscovery();
+        AddModernField(leftGrid, "搜尋設備", discover);
+        _mode.SelectedIndexChanged += (_, _) => RefreshDiscoveryAvailability();
         AddModernField(leftGrid, "Scanner IP / Host", _host);
         AddModernField(leftGrid, "TCP Port", _port);
         AddModernField(leftGrid, "設備代號", _device);
-        var discover = MButton("搜尋區網中的 TCP 裝置", BlueModern, true);
-        discover.Click += (_, _) => ShowDiscovery();
-        AddModernField(leftGrid, "自動尋找 IP", discover);
         _editScannerProfiles.Click += (_, _) => EditScannerProfiles();
         AddModernField(leftGrid, "多掃描器 / 串列", _editScannerProfiles);
         left.Controls.Add(leftGrid, 0, 1);
@@ -343,7 +345,7 @@ internal sealed partial class MainForm
         if (_scannerProfiles.Count > 0)
         {
             _connectionLine.Text = $"{_scannerProfiles.Count} 台獨立掃描器";
-            _networkNote.Text = "多設備採集 · 依設備代號分流，詳見運作日誌";
+            _networkNote.Text = "已設定多設備 · 實際連線狀態見概覽與設備監控";
             return;
         }
         _connectionLine.Text = $"{_host.Text.Trim()}  :  {_port.Value}";
@@ -354,6 +356,7 @@ internal sealed partial class MainForm
 
     private void ShowDiscovery()
     {
+        if (_mode.SelectedItem?.ToString() != "connect" || _scannerProfiles.Count > 0) return;
         if (_collectorCts != null || _simulatorCts != null)
         {
             MessageBox.Show(this, "搜尋前請先停止 Collector 與模擬器，以免探索連線影響正式收碼。",

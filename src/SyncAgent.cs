@@ -97,6 +97,7 @@ public sealed class SyncAgent : IDisposable
     public string? LastError { get; private set; }
     public DateTimeOffset? LastSuccessUtc { get; private set; }
     public DateTimeOffset? LastAttemptUtc { get; private set; }
+    public DateTimeOffset? NextAttemptUtc { get; private set; }
     public bool Enabled => _cfg.SyncEnabled;
 
     public SyncAgent(Settings cfg, ScanStore store)
@@ -114,16 +115,19 @@ public sealed class SyncAgent : IDisposable
         if (!Enabled) { await Task.Delay(Timeout.Infinite, token); return; }
         while (!token.IsCancellationRequested)
         {
+            NextAttemptUtc = null;
             int acknowledged = await SyncOnceAsync(token);
             // After an outage, drain a full queued batch rapidly, but keep requests
             // sequential and bounded so the receiver is not flooded.
             if (_failures == 0 && acknowledged >= _cfg.SyncBatchSize)
             {
+                NextAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(150);
                 await Task.Delay(TimeSpan.FromMilliseconds(150), token);
                 continue;
             }
             int multiplier = 1 << Math.Min(6, _failures);
             int seconds = Math.Min(300, _cfg.SyncIntervalSeconds * multiplier);
+            NextAttemptUtc = DateTimeOffset.UtcNow.AddSeconds(seconds);
             await Task.Delay(TimeSpan.FromSeconds(seconds), token);
         }
     }

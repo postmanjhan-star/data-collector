@@ -216,6 +216,8 @@ internal sealed partial class MainForm
         _syncLastSuccess.Text = "最近入庫回執：" +
             (DateTimeOffset.TryParse(state.LastSyncedAtUtc, out var when) ? when.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—");
         _overviewSyncDetail.Text = $"待上傳 {state.Pending:N0} / 已同步 {state.Synced:N0} / 拒收 {state.Rejected:N0}";
+        if (DateTimeOffset.TryParse(state.OldestPendingUtc, out var oldest))
+            _overviewSyncDetail.Text += $"\n最早待傳：{oldest.ToLocalTime():MM-dd HH:mm}";
         if (_syncAgent is null || !_syncAgent.Enabled)
         {
             _overviewSync.Text = "僅本機儲存"; _overviewSync.ForeColor = MutedModern;
@@ -226,11 +228,11 @@ internal sealed partial class MainForm
         {
             _overviewSync.Text = "同步異常 / 保留待上傳"; _overviewSync.ForeColor = Warning;
             _syncStatusText.Text = "同步遇到錯誤，待上傳資料保留";
-            _syncErrorText.Text = _syncAgent.LastError;
+            _syncErrorText.Text = _syncAgent.LastError + (_syncAgent.NextAttemptUtc is { } next ? $"\n預計重試：{next.ToLocalTime():HH:mm:ss}" : "");
         }
         else
         {
-            _overviewSync.Text = _syncAgent.LastSuccessUtc is null ? "等待本次入庫回執" : "本次已收到入庫回執";
+            _overviewSync.Text = _syncAgent.LastSuccessUtc is null ? (state.Pending == 0 ? "無待傳資料 / 尚未驗證回執" : "等待本次入庫回執") : (state.Pending == 0 ? "已收到回執 / 無待傳資料" : "已收到回執 / 尚有待傳");
             _overviewSync.ForeColor = _syncAgent.LastSuccessUtc is null ? MutedModern : Success;
             _syncStatusText.Text = _overviewSync.Text;
             _syncErrorText.Text = "";

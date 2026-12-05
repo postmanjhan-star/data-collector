@@ -13,3 +13,6 @@ Operator screenshots exposed clipped header subtitle, overview details and show-
 Overview and sync counters now use preferred-height rows with explicit vertical headroom. The layout self-test checks counter height and sibling overlap at 150% font size in addition to current runner DPI. Verify on the target Windows display as well.
 
 Multi-scanner profile editor: see [SCANNER_PROFILES.md](SCANNER_PROFILES.md). Existing MQTT event schema remains unchanged.
+
+## DC-UX-001 phase 1
+Device settings now guide TCP/serial profile creation; the TCP candidate search is shown immediately below the connection mode and disabled for listen or active collection. A reachable endpoint or COM port is not proof of scanner identity or successful reads. The overview uses runtime device states rather than diagnostic messages, and shows oldest pending timestamp and scheduled sync retry. USB HID integration remains a separate unmerged feature; no HID capture is claimed here. All data paths and application ACK semantics remain unchanged. Physical unplug/replug, COM identity, actual DPI and production SODA compatibility require onsite verification.

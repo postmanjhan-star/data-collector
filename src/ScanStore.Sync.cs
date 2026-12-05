@@ -23,7 +23,7 @@ public sealed record UploadReceipt(
     [property: JsonPropertyName("rejected")] List<UploadRejected> Rejected);
 
 public sealed record SyncState(long Pending, long Synced, long Rejected, long Total,
-    string? LastSyncedAtUtc);
+    string? LastSyncedAtUtc, string? OldestPendingUtc = null);
 
 public sealed partial class ScanStore
 {
@@ -120,14 +120,16 @@ public sealed partial class ScanStore
                        COALESCE(SUM(CASE WHEN sync_status='pending' THEN 1 ELSE 0 END),0),
                        COALESCE(SUM(CASE WHEN sync_status='synced' THEN 1 ELSE 0 END),0),
                        COALESCE(SUM(CASE WHEN sync_status='rejected' THEN 1 ELSE 0 END),0),
-                       MAX(CASE WHEN sync_status='synced' THEN uploaded_at_utc ELSE NULL END)
+                       MAX(CASE WHEN sync_status='synced' THEN uploaded_at_utc ELSE NULL END),
+                       MIN(CASE WHEN sync_status='pending' THEN received_at_utc ELSE NULL END)
                 FROM scans
                 """;
             using var reader = cmd.ExecuteReader();
             reader.Read();
             return new SyncState(reader.GetInt64(1), reader.GetInt64(2),
                 reader.GetInt64(3), reader.GetInt64(0),
-                reader.IsDBNull(4) ? null : reader.GetString(4));
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5));
         }
     }
 

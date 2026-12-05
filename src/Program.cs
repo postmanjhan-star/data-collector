@@ -294,12 +294,16 @@ public static class CollectorRunner
             IPAddress addr = IPAddress.Parse(cfg.Host);
             var server = new TcpListener(addr, cfg.Port);
             server.Start();
+            int activeClients = 0;
+            store.SetDeviceState(cfg.DeviceId, "listening");
             AppLog.WriteLine($"[Collector] Listening on {addr}:{cfg.Port}");
             try
             {
                 while (!token.IsCancellationRequested)
                 {
                     var client = await server.AcceptTcpClientAsync(token);
+                    Interlocked.Increment(ref activeClients);
+                    store.SetDeviceState(cfg.DeviceId, "connected");
                     _ = Task.Run(async () =>
                     {
                         using (client)
@@ -309,8 +313,9 @@ public static class CollectorRunner
                             try { await ReadAsync(client.GetStream(), cfg, store, source, token); }
                             catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
                             { AppLog.WriteLine($"[Collector] Client error: {ex.Message}"); }
+                            finally { if (Interlocked.Decrement(ref activeClients) == 0) store.SetDeviceState(cfg.DeviceId, "listening"); }
                         }
-                    }, token);
+                    });
                 }
             }
             finally { server.Stop(); }

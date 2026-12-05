@@ -51,6 +51,7 @@ internal sealed partial class MainForm
         if (_scannerProfiles.Count > 0)
             foreach (Control c in new Control[] { _mode, _host, _device, _port, _framing, _reconnect, _idleGap })
                 c.Enabled = false;
+        RefreshDiscoveryAvailability();
     }
 
     private void BrowseDatabase()
@@ -118,6 +119,12 @@ internal sealed partial class MainForm
             if (form._host.Enabled || form._serverUrl.Enabled || form._transportChoice.Enabled) throw new InvalidOperationException("Settings lock failed");
             form.SetConfigurationEditable(true);
             if (!form._host.Enabled || !form._serverUrl.Enabled) throw new InvalidOperationException("Settings unlock failed");
+            form._mode.SelectedItem = "listen";
+            if (form.Controls.Find("DiscoverTcp", true).Single().Enabled) throw new InvalidOperationException("Listen discovery must be disabled");
+            form._mode.SelectedItem = "connect";
+            if (!form.Controls.Find("DiscoverTcp", true).Single().Enabled) throw new InvalidOperationException("Connect discovery must be enabled");
+            if (SummarizeDeviceHealth(new[] { "connected", "retrying" }).Healthy) throw new InvalidOperationException("Partial outage reported healthy");
+            if (!SummarizeDeviceHealth(new[] { "connected", "connected" }).Healthy) throw new InvalidOperationException("Connected devices reported unhealthy");
             foreach (Size size in new[] { new Size(1100, 740), new Size(1024, 640), new Size(900, 620) })
             {
                 form.Size = size;

@@ -335,7 +335,8 @@ internal sealed partial class MainForm : Form
             }
 
             _store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
-            foreach (var profile in cfg.ScannerProfiles) _store.SetDeviceState(profile.DeviceId.Trim(), "starting");
+            _activeDeviceIds = cfg.ScannerProfiles.Count > 0 ? cfg.ScannerProfiles.Select(s => s.DeviceId.Trim()).ToArray() : new[] { cfg.DeviceId };
+            foreach (var id in _activeDeviceIds) _store.SetDeviceState(id, "starting");
             _syncAgent = new SyncAgent(cfg, _store);
             _apiRunningPort = cfg.ApiPort;
             _collectorCts = new CancellationTokenSource();
@@ -487,6 +488,7 @@ internal sealed partial class MainForm : Form
             _duplicates.Text = r.GetProperty("duplicates").GetInt64().ToString("N0");
             _noReads.Text = r.GetProperty("no_reads").GetInt64().ToString("N0");
             RefreshSyncDisplay();
+            RefreshDeviceHealth();
             using var entries = JsonDocument.Parse(JsonSerializer.Serialize(_store.Events(1)));
             var rows = entries.RootElement.GetProperty("events");
             if (rows.GetArrayLength() > 0)
@@ -494,6 +496,7 @@ internal sealed partial class MainForm : Form
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
+        catch (Microsoft.Data.Sqlite.SqliteException) { SetStatus("本機儲存查詢失敗", Warning); }
     }
 
     private void OnDiagnostic(string message)
@@ -501,22 +504,7 @@ internal sealed partial class MainForm : Form
         SafeUi(() =>
         {
             AppendLog(message);
-            if (_scannerProfiles.Count > 0)
-            {
-                // Per-device connection messages remain in the log; one disconnected device must not claim all are disconnected.
-                if (_collectorCts != null && !_stopping) SetStatus("採集執行中", Success);
-                return;
-            }
-            if (message.Contains("Scanner connected", StringComparison.Ordinal))
-                SetStatus("已連線", Success);
-            else if (message.Contains("Connecting to", StringComparison.Ordinal) ||
-                     message.Contains("Listening on", StringComparison.Ordinal))
-                SetStatus("正在連線", Warning);
-            else if (message.Contains("Connection error", StringComparison.Ordinal) ||
-                     message.Contains("Scanner disconnected", StringComparison.Ordinal))
-                SetStatus("等待重連", Warning);
-            else if (message.Contains("[Collector] Connected:", StringComparison.Ordinal))
-                SetStatus("已連線", Success);
+
         });
     }
 
@@ -561,10 +549,11 @@ internal sealed partial class MainForm : Form
         _stop.Enabled = started && !_stopping;
         _simulate.Text = _simulatorCts == null ? "模擬掃描" : "停止模擬";
         _simulate.Enabled = !_stopping && (!started || _simulatorCts != null);
-        _discover.Enabled = !started && _simulatorCts == null && !_stopping && _scannerProfiles.Count == 0;
+        _discover.Enabled = true;
+        RefreshDiscoveryAvailability();
         _syncNow.Enabled = started && !_stopping && _syncAgent?.Enabled == true && !_manualSyncBusy;
         SetConfigurationEditable(!started && !_stopping && _simulatorCts == null);
-        if (!started) { _overviewSync.Text = "尚未啟動"; _overviewSyncDetail.Text = "啟動後顯示 SQLite 與伺服器回執"; _syncStatusText.Text = "Collector 尚未啟動"; _syncErrorText.Text = ""; }
+        if (!started) { _activeDeviceIds = Array.Empty<string>(); _syncPending.Text = _syncSynced.Text = _syncRejected.Text = "—"; _syncLastSuccess.Text = "最近入庫回執：—"; _overviewSync.ForeColor = MutedModern; _overviewSync.Text = "尚未啟動"; _overviewSyncDetail.Text = "啟動後顯示 SQLite 與伺服器回執"; _syncStatusText.Text = "Collector 尚未啟動"; _syncErrorText.Text = ""; }
     }
 
     private void RestoreWindow()

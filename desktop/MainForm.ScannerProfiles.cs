@@ -69,7 +69,13 @@ internal sealed partial class MainForm
             buttons.Controls.Add(button);
             return button;
         }
-        AddButton("新增設備", () => { profiles.Add(new ScannerProfile { DeviceId = "SCANNER-" + Guid.NewGuid().ToString("N")[..6] }); });
+        AddButton("新增設備", () =>
+        {
+            if (!grid.EndEdit()) return;
+            binding.EndEdit();
+            var profile = GuideNewScanner(dialog);
+            if (profile != null) profiles.Add(profile);
+        });
         AddButton("刪除選取", () => { if (grid.CurrentRow?.DataBoundItem is ScannerProfile current) profiles.Remove(current); });
         AddButton("上下掃範本", () =>
         {
