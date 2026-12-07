@@ -37,6 +37,25 @@ public static class AppLog
         WriteLine($"[Collector] Starting at {DateTimeOffset.Now:O}");
     }
 
+    // Only Collector-generated operational logs; never touch SQLite or config.
+    public static int ClearFiles()
+    {
+        lock (Gate)
+        {
+            _writer?.Dispose();
+            _writer = null;
+            _currentDate = null;
+            if (_logDirectory is null || !Directory.Exists(_logDirectory)) return 0;
+            int removed = 0;
+            foreach (string file in Directory.EnumerateFiles(_logDirectory, "collector-*.log"))
+            {
+                File.Delete(file);
+                removed++;
+            }
+            return removed;
+        }
+    }
+
     public static void WriteLine(string message)
     {
         lock (Gate)
@@ -555,6 +574,24 @@ public static class SelfTest
                 if (root.GetProperty("total").GetInt64() != 3 || root.GetProperty("accepted").GetInt64() != 1
                     || root.GetProperty("duplicates").GetInt64() != 1 || root.GetProperty("no_reads").GetInt64() != 1)
                     throw new Exception("SQLite / dedup / no-read test failed");
+                string backup = Path.Combine(folder, "backup.sqlite3");
+                store.BackupTo(backup);
+                using (var snapshot = new ScanStore(backup, 5000, "NOREAD"))
+                    if (snapshot.GetSyncState().Total != 3 || snapshot.GetSyncState().Pending != 3)
+                        throw new Exception("SQLite backup did not preserve committed history / outbox");
+                try { store.BackupTo(backup); throw new Exception("Backup overwrote existing file"); }
+                catch (IOException) { }
+                if (store.ClearScanHistory() != 3 || store.GetSyncState().Total != 0 ||
+                    store.GetSyncState().Pending != 0 || store.PendingBatch(10).Count != 0)
+                    throw new Exception("Clear scan history failed");
+                if (store.ClearScanHistory() != 0) throw new Exception("Clear empty history failed");
+                store.Save(Encoding.UTF8.GetBytes("PCB001"), "TEST", "127.0.0.1");
+                using var after = JsonDocument.Parse(JsonSerializer.Serialize(store.Stats()));
+                if (after.RootElement.GetProperty("accepted").GetInt64() != 1 ||
+                    after.RootElement.GetProperty("duplicates").GetInt64() != 0)
+                    throw new Exception("Dedup cache was not reset");
+                using var reopened = new ScanStore(backup, 5000, "NOREAD");
+                if (reopened.GetSyncState().Total != 3) throw new Exception("Backup changed after clear");
             }
             ScannerProfilesSelfTest.RunAsync().GetAwaiter().GetResult();
             IndustrialDiagnostics.SelfTestAsync().GetAwaiter().GetResult();

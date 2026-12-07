@@ -318,7 +318,7 @@ internal sealed partial class MainForm : Form
 
     private void StartCollector()
     {
-        if (_collectorCts != null || _stopping) return;
+        if (_collectorCts != null || _stopping || _maintenanceBusy) return;
         if (!SaveSettings(notify: false)) return;
 
         try
@@ -422,6 +422,7 @@ internal sealed partial class MainForm : Form
 
     private async Task ToggleSimulatorAsync()
     {
+        if (_maintenanceBusy) return;
         if (_simulatorCts != null) { await StopSimulatorAsync(); return; }
         if (_collectorCts != null) return;
         if (_scannerProfiles.Count > 0)
@@ -493,6 +494,7 @@ internal sealed partial class MainForm : Form
             var rows = entries.RootElement.GetProperty("events");
             if (rows.GetArrayLength() > 0)
                 _lastCode.Text = rows[0].GetProperty("barcode").GetString() ?? "—";
+            else _lastCode.Text = "尚無掃描紀錄";
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
@@ -545,10 +547,11 @@ internal sealed partial class MainForm : Form
     private void UpdateButtons()
     {
         bool started = _collectorCts != null;
-        _start.Enabled = !started && !_stopping;
+        _start.Enabled = !started && !_stopping && !_maintenanceBusy;
+        _maintenanceButton.Enabled = CanMaintainData;
         _stop.Enabled = started && !_stopping;
         _simulate.Text = _simulatorCts == null ? "模擬掃描" : "停止模擬";
-        _simulate.Enabled = !_stopping && (!started || _simulatorCts != null);
+        _simulate.Enabled = !_stopping && !_maintenanceBusy && (!started || _simulatorCts != null);
         _discover.Enabled = true;
         RefreshDiscoveryAvailability();
         _syncNow.Enabled = started && !_stopping && _syncAgent?.Enabled == true && !_manualSyncBusy;

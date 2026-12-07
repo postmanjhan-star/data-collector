@@ -116,3 +116,13 @@ cd data-collector
 
 - [.NET 10 Windows 支援範圍](https://learn.microsoft.com/dotnet/core/install/windows)
 - [Inno Setup](https://jrsoftware.org/isinfo.php)
+
+
+### 資料維護（Windows 桌面版）
+
+停止 Collector、模擬器及同步作業後，開啟「設備設定 → 資料維護」。使用已儲存的 SQLite 路徑（若剛修改路徑，請先儲存）。
+
+- **清除掃碼紀錄**：確認全部本機紀錄與待上傳筆數後，交易式刪除 scans 表內紀錄。不會刪除資料庫檔、設備設定、日誌或已上傳的伺服器紀錄。現有資料未區分測試／正式，正式站請先備份。
+- **備份資料庫**：SQLite 一致性快照，包含已提交的 WAL 資料及待傳紀錄，執行 quick_check；不覆寫既有檔案。
+- **清除日誌**：關閉目前日誌寫入器，清除 collector-*.log 及畫面日誌；下次寫入會重建日誌。
+- **恢復原廠設定**：重設設備、連線、同步、資料庫路徑及本機 DPAPI API Key；保留掃碼資料庫與日誌（自訂資料庫留在原路徑）。環境變數注入的憑證不修改。

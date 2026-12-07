@@ -115,6 +115,13 @@ internal sealed partial class MainForm
             if (form._serverKey.UseSystemPasswordChar) throw new InvalidOperationException("Password visibility toggle failed");
             form._showSecret.Checked = false;
             if (!form._serverKey.UseSystemPasswordChar) throw new InvalidOperationException("Password masking failed");
+            if (!form._maintenanceButton.Enabled) throw new InvalidOperationException("Maintenance should be available while stopped");
+            form._maintenanceBusy = true;
+            form.UpdateButtons();
+            if (form._maintenanceButton.Enabled || form._start.Enabled || form._simulate.Enabled)
+                throw new InvalidOperationException("Maintenance lifecycle guard failed");
+            form._maintenanceBusy = false;
+            form.UpdateButtons();
             form.SetConfigurationEditable(false);
             if (form._host.Enabled || form._serverUrl.Enabled || form._transportChoice.Enabled) throw new InvalidOperationException("Settings lock failed");
             form.SetConfigurationEditable(true);

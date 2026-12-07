@@ -280,6 +280,10 @@ internal sealed partial class MainForm
         save.Dock = DockStyle.Left;
         save.Click += (_, _) => SaveSettings();
         content.Controls.Add(save, 0, 1);
+        _maintenanceButton.Dock = DockStyle.Right;
+        _maintenanceButton.Width = 180;
+        _maintenanceButton.Click += (_, _) => ShowDataMaintenance();
+        content.Controls.Add(_maintenanceButton, 1, 1);
         var note = MLabel("注意：TCP 搜尋不能識別設備型號，也不會修改 Honeywell 韌體設定。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
         content.Controls.Add(note, 0, 2);
