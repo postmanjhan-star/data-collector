@@ -15,6 +15,7 @@ internal sealed class EdgeDialog : Form
     readonly ListBox _found = new() { Dock=DockStyle.Fill,HorizontalScrollbar=true };
     readonly DataGridView _devices = new() { Dock=DockStyle.Fill,AllowUserToAddRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect };
     readonly CheckBox _mqtt = new() { Text="啟用 MQTT",AutoSize=true };
+    readonly CheckBox _managed = new() { Text="SODA 管理模式 v3（需 SODA ACK）",AutoSize=true };
     readonly TextBox _host = new() { Width=225 }, _user = new() { Width=160 }, _password = new() { Width=160,UseSystemPasswordChar=true }, _prefix = new() { Width=225 };
     readonly NumericUpDown _port = new() { Minimum=1,Maximum=65535,Width=75 };
     readonly CheckBox _tls = new() { Text="TLS",AutoSize=true }, _clearPassword = new() {Text="清除已儲存密碼",AutoSize=true};
@@ -31,7 +32,7 @@ internal sealed class EdgeDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,35));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,65));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,118));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,148));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
         Controls.Add(root);
         var flags=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true};
@@ -61,10 +62,10 @@ internal sealed class EdgeDialog : Form
         _devices.Columns.Add(new DataGridViewTextBoxColumn{HeaderText="偵測狀態",ReadOnly=true,FillWeight=90});
         foreach(var d in Options.Devices)AddRow(d);
         var mqttPanel=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,AutoScroll=true};
-        _mqtt.Checked=Options.MqttEnabled;_host.Text=Options.MqttHost;_port.Value=Math.Clamp(Options.MqttPort,1,65535);_tls.Checked=Options.MqttTls;_user.Text=Options.MqttUsername;_prefix.Text=Options.MqttPrefix;
+        _mqtt.Checked=Options.MqttEnabled;_managed.Checked=Options.ManagedMqtt;_host.Text=Options.MqttHost;_port.Value=Math.Clamp(Options.MqttPort,1,65535);_tls.Checked=Options.MqttTls;_user.Text=Options.MqttUsername;_prefix.Text=Options.MqttPrefix;
         _password.PlaceholderText=MqttSecrets.HasPassword?"已加密儲存":"選填密碼";
         var probe=Button("測試 Broker 連線",async (_,_)=>await ProbeAsync());
-        mqttPanel.Controls.AddRange(new Control[]{_mqtt,new Label{Text="Host",AutoSize=true},_host,new Label{Text="Port",AutoSize=true},_port,_tls,
+        mqttPanel.Controls.AddRange(new Control[]{_mqtt,_managed,new Label{Text="Host",AutoSize=true},_host,new Label{Text="Port",AutoSize=true},_port,_tls,
             new Label{Text="帳號",AutoSize=true},_user,_password,_clearPassword,new Label{Text="Topic prefix",AutoSize=true},_prefix,probe});
         root.Controls.Add(mqttPanel,0,3);
         var footer=new FlowLayoutPanel{Dock=DockStyle.Fill};
@@ -109,7 +110,7 @@ internal sealed class EdgeDialog : Form
     {
         _devices.EndEdit();
         var e=new EdgeOptions{TestMode=_test.Checked,PrimaryTcpEnabled=_primary.Checked,PrimaryRole=_primaryRole.Text,
-            MqttEnabled=_mqtt.Checked,MqttHost=_host.Text.Trim(),MqttPort=(int)_port.Value,MqttTls=_tls.Checked,MqttUsername=_user.Text.Trim(),MqttPrefix=_prefix.Text.Trim()};
+            MqttEnabled=_mqtt.Checked,ManagedMqtt=_managed.Checked,MqttHost=_host.Text.Trim(),MqttPort=(int)_port.Value,MqttTls=_tls.Checked,MqttUsername=_user.Text.Trim(),MqttPrefix=_prefix.Text.Trim()};
         foreach(DataGridViewRow row in _devices.Rows)
         {
             string Cell(int n)=>row.Cells[n].Value?.ToString()?.Trim()??"";
@@ -130,6 +131,7 @@ internal sealed class EdgeDialog : Form
             var e=ReadOptions();
             if(e.MqttEnabled&&!e.MqttTls&&MessageBox.Show(this,"未使用 TLS：帳密與條碼可能以明文傳輸。僅允許受管控的可信任網路。繼續？","MQTT 安全警告",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(!e.TestMode&&Options.TestMode&&MessageBox.Show(this,"切換正式模式：新收碼將進入正式資料庫與已設定的傳輸端點。請確認環境與設備。","正式模式確認",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(e.IsManaged!=Options.IsManaged && MessageBox.Show(this,"切換 SODA 管理模式會使用獨立的掃碼資料庫；舊資料保留且不會自動補傳。請先確認 SODA v3 接收端及設備核准。","傳輸模式確認",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             SavePassword();Options=e;DialogResult=DialogResult.OK;Close();
         }
         catch(Exception ex){MessageBox.Show(this,ex.Message,"設定無效");}

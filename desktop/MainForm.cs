@@ -316,6 +316,7 @@ internal sealed partial class MainForm : Form
             EdgeRuntime.Prepare(cfg);
             _runningTestMode = cfg.Edge.TestMode;
             _runningMqtt = cfg.Edge.MqttEnabled;
+            _runningManaged = cfg.Edge.IsManaged;
             _collectorMutex = new Mutex(false, "HF811Collector-Collector", out bool first);
             if (!first)
             {
@@ -490,7 +491,9 @@ internal sealed partial class MainForm : Form
             if (_runningMqtt)
             {
                 var mqtt = _store.MqttCounts();
-                _syncStatusText.Text = $"MQTT Broker 確認 {mqtt.Delivered:N0} 筆，待傳 {mqtt.Pending:N0} 筆（非 MES ACK）";
+                _syncStatusText.Text = _runningManaged
+                    ? $"SODA 資料庫確認 {mqtt.Delivered:N0} 筆，待確認 {mqtt.Pending:N0} 筆（非過站確認）"
+                    : $"MQTT Broker 確認 {mqtt.Delivered:N0} 筆，待傳 {mqtt.Pending:N0} 筆（非 MES ACK）";
             }
             using var entries = JsonDocument.Parse(JsonSerializer.Serialize(_store.Events(1)));
             var rows = entries.RootElement.GetProperty("events");

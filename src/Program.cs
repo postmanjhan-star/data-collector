@@ -545,6 +545,7 @@ public static class SelfTest
             }
             SyncSelfTest.Run();
             EdgeSelfTest.Run();
+            ManagedProtocol.SelfTest();
             Console.WriteLine("SELFTEST PASS: TCP framing, SQLite, duplicate marking and NOREAD.");
             return 0;
         }

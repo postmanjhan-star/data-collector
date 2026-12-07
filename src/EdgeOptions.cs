@@ -23,6 +23,8 @@ public sealed class EdgeOptions
     public string PrimaryRole { get; set; } = "manual";
     public List<ScannerProfile> Devices { get; set; } = new();
     public bool MqttEnabled { get; set; }
+    public bool ManagedMqtt { get; set; } // explicit opt-in; legacy profiles remain unchanged
+    public bool IsManaged => MqttEnabled && ManagedMqtt;
     public string MqttHost { get; set; } = "";
     public int MqttPort { get; set; } = 8883;
     public bool MqttTls { get; set; } = true;
@@ -73,6 +75,8 @@ public sealed class EdgeOptions
         }
         if (MqttEnabled)
         {
+            if (ManagedMqtt && (!MqttTls || string.IsNullOrWhiteSpace(MqttUsername) || MqttPrefix != "factory/collector" || !ManagedProtocol.ValidId(cfg.CollectorId) || (PrimaryTcpEnabled && !ManagedProtocol.ValidId(cfg.DeviceId)) || Devices.Any(d => !ManagedProtocol.ValidId(d.DeviceId))))
+                throw new ArgumentException("SODA 管理模式需要 TLS、獨立帳號、factory/collector prefix 與有效的 Collector/設備代號 (A-Z, a-z, 0-9, _.-)");
             if (string.IsNullOrWhiteSpace(MqttHost) || MqttPort is < 1 or > 65535 ||
                 string.IsNullOrWhiteSpace(MqttPrefix) || MqttPrefix.Split('/').Any(s => s.Length == 0 || s.Any(c => c is '+' or '#' or '\0' || char.IsWhiteSpace(c))))
                 throw new ArgumentException("MQTT 主機、Port 或 Topic prefix 無效");
@@ -83,12 +87,12 @@ public sealed class EdgeOptions
 }
 public static class EdgeRuntime
 {
-    public static string DatabaseFor(string legacyPath, bool testMode) =>
-        Path.GetFullPath(legacyPath) + (testMode ? ".v2-test.sqlite3" : ".v2-production.sqlite3");
+    public static string DatabaseFor(string legacyPath, bool testMode, bool managed = false) =>
+        Path.GetFullPath(legacyPath) + (managed ? ".v3-managed" : ".v2") + (testMode ? "-test.sqlite3" : "-production.sqlite3");
     public static void Prepare(Settings cfg)
     {
         cfg.Edge.Validate(cfg);
-        cfg.DatabasePath = DatabaseFor(cfg.DatabasePath, cfg.Edge.TestMode);
+        cfg.DatabasePath = DatabaseFor(cfg.DatabasePath, cfg.Edge.TestMode, cfg.Edge.IsManaged);
         if (cfg.Edge.TestMode) cfg.SyncEnabled = false; // never send test scans to the HTTP/MES endpoint
         AppLog.WriteLine($"[Edge] Mode={(cfg.Edge.TestMode ? "TEST" : "PRODUCTION")}; store={cfg.DatabasePath}");
     }
@@ -165,9 +169,9 @@ public sealed partial class ScanStore
         }
     }
     // Only callable against an explicitly derived v2 test path, and only while workers are stopped.
-    public static long ClearTestData(string legacyPath)
+    public static long ClearTestData(string legacyPath, bool managed = false)
     {
-        string path = EdgeRuntime.DatabaseFor(legacyPath, true);
+        string path = EdgeRuntime.DatabaseFor(legacyPath, true, managed);
         if (!File.Exists(path)) return 0;
         using var store = new ScanStore(path, 0, "NOREAD");
         lock (store._gate)

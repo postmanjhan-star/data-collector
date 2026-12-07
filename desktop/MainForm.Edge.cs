@@ -11,6 +11,7 @@ internal sealed partial class MainForm
     private RawKeyboardWindow? _rawKeyboard;
     private bool _runningTestMode;
     private bool _runningMqtt;
+    private bool _runningManaged;
 
     private void ShowEdgeSettings()
     {
@@ -33,7 +34,8 @@ internal sealed partial class MainForm
         {
             using var mutex = new Mutex(false, "HF811Collector-Collector", out bool first);
             if (!first) throw new InvalidOperationException("其他 Collector 正在執行");
-            long n = ScanStore.ClearTestData(ConfigFile.Load().ToCore().DatabasePath);
+            var cfg = ConfigFile.Load().ToCore();
+            long n = ScanStore.ClearTestData(cfg.DatabasePath, cfg.Edge.IsManaged);
             _total.Text = _accepted.Text = _duplicates.Text = _noReads.Text = "0";
             _lastCode.Text = "尚無掃描紀錄";
             AppendLog($"測試資料已清空：{n} 筆；正式與舊版資料未變更。");

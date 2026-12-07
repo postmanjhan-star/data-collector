@@ -31,14 +31,14 @@ public static class MqttSecrets
     }
     public static void Clear() { if (File.Exists(FileName)) File.Delete(FileName); }
 }
-public static class MqttTransport
+public static partial class MqttTransport
 {
-    static string Root(Settings cfg) => $"{cfg.Edge.MqttPrefix}/{(cfg.Edge.TestMode ? "test" : "production")}/{cfg.CollectorId}";
+    static string Root(Settings cfg) => cfg.Edge.IsManaged ? ManagedProtocol.Root(cfg, ManagedIdentity.LoadOrCreate()) : $"{cfg.Edge.MqttPrefix}/{(cfg.Edge.TestMode ? "test" : "production")}/{cfg.CollectorId}";
     static MqttClientOptions Options(Settings cfg, bool probe = false)
     {
         var e = cfg.Edge;
         var b = new MqttClientOptionsBuilder().WithTcpServer(e.MqttHost,e.MqttPort)
-            .WithClientId(cfg.CollectorId + (e.TestMode ? "-test" : "-prod") + (probe ? "-probe-" + Guid.NewGuid().ToString("N")[..8] : ""))
+            .WithClientId((e.IsManaged ? ManagedIdentity.LoadOrCreate() : cfg.CollectorId) + (e.TestMode ? "-test" : "-prod") + (probe ? "-probe-" + Guid.NewGuid().ToString("N")[..8] : ""))
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(30)).WithCleanSession();
         if (e.MqttTls) b.WithTlsOptions(t => t.UseTls());
         if (!string.IsNullOrEmpty(e.MqttUsername)) b.WithCredentials(e.MqttUsername, MqttSecrets.Read());
@@ -63,6 +63,7 @@ public static class MqttTransport
     public static async Task RunAsync(Settings cfg, ScanStore store, CancellationToken token)
     {
         if (!cfg.Edge.MqttEnabled) { await Task.Delay(Timeout.Infinite, token); return; }
+        if (cfg.Edge.IsManaged) { await RunManagedAsync(cfg, store, token); return; }
         string root = Root(cfg);
         int failures = 0;
         while (!token.IsCancellationRequested)
