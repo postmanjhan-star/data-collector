@@ -76,6 +76,13 @@ public static class MqttTransport
                     var result = await client.ConnectAsync(Options(cfg), timeout.Token);
                     if ((int)result.ResultCode != 0) throw new IOException($"MQTT connect rejected: {result.ResultCode}");
                     await PublishAsync(client, root+"/status", "online", true, timeout.Token);
+
+                }
+                // Inventory is additive. A rejected inventory topic must not block existing scan delivery.
+                try
+                {
+                    using var inventoryTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    inventoryTimeout.CancelAfter(TimeSpan.FromSeconds(5));
                     // Inventory is configuration metadata, not evidence that a physical scanner is connected.
                     var devices = new List<object>();
                     if (cfg.Edge.PrimaryTcpEnabled)
@@ -85,7 +92,11 @@ public static class MqttTransport
                     var inventory = JsonSerializer.Serialize(new { schema_version=1, collector_id=cfg.CollectorId,
                         environment=cfg.Edge.TestMode ? "test" : "production",
                         agent_version=typeof(MqttTransport).Assembly.GetName().Version?.ToString() ?? "unknown", devices });
-                    await PublishAsync(client, root+"/inventory", inventory, true, timeout.Token);
+                    await PublishAsync(client, root+"/inventory", inventory, true, inventoryTimeout.Token);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    AppLog.WriteLine($"[MQTT] Inventory unavailable: {ex.GetType().Name}");
                 }
                 AppLog.WriteLine($"[MQTT] Connected ({(cfg.Edge.TestMode ? "TEST" : "PRODUCTION")})");
                 DateTimeOffset nextHeartbeat = DateTimeOffset.MinValue;
