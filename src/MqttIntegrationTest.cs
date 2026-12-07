@@ -88,6 +88,43 @@ public static class MqttIntegrationTest
                     throw new InvalidOperationException("Soda failed UUID conflict check");
                 if (replaySession.ConnectionCount != 1) throw new InvalidOperationException("Replay session reconnected unexpectedly");
             }
+            // Maintenance runs only when the Collector and its sender have stopped.
+            string backup = Path.Combine(folder, "maintenance-backup.sqlite3");
+            var beforeMaintenance = ReadEvents(soda, cfg.CollectorId);
+            using (var store = new ScanStore(cfg.DatabasePath, 2000, "NOREAD"))
+            {
+                store.Save(Encoding.ASCII.GetBytes("OFFLINE-MAINTENANCE"), "SC2-LOWER", "loopback");
+                var pending = store.PendingBatch(10);
+                if (pending.Count != 1 || store.GetSyncState().Synced != 5)
+                    throw new InvalidOperationException("Maintenance fixture invalid");
+                store.BackupTo(backup);
+                using (var snapshot = new ScanStore(backup, 2000, "NOREAD"))
+                    if (snapshot.GetSyncState().Synced != 5 || !snapshot.PendingBatch(10).SequenceEqual(pending))
+                        throw new InvalidOperationException("Maintenance backup lost synced or pending events");
+                if (store.ClearScanHistory() != 6 || store.GetSyncState().Total != 0)
+                    throw new InvalidOperationException("Maintenance did not clear local scan history");
+                if (!ReadEvents(soda, cfg.CollectorId).SequenceEqual(beforeMaintenance))
+                    throw new InvalidOperationException("Local maintenance changed Soda server rows");
+            }
+            using (var store = new ScanStore(cfg.DatabasePath, 2000, "NOREAD"))
+            {
+                if (store.GetSyncState().Total != 0) throw new InvalidOperationException("History returned after restart");
+                store.Save(Encoding.ASCII.GetBytes("PCB001"), "SC2-UPPER", "loopback");
+                var next = store.PendingBatch(10).Single();
+                if (next.IsDuplicate || beforeMaintenance.Any(row => row.Event.EventId == next.EventId))
+                    throw new InvalidOperationException("New scan reused an identity or duplicate state after maintenance");
+                using var agent = new SyncAgent(cfg, store);
+                if (await agent.SyncOnceAsync(token) != 1 || store.GetSyncState().Synced != 1)
+                    throw new InvalidOperationException("MQTT sync failed after maintenance");
+                var committed = ReadEvents(soda, cfg.CollectorId);
+                if (committed.Count != 6 || !committed.Any(row => row.Event == next) ||
+                    !beforeMaintenance.All(row => committed.Contains(row)))
+                    throw new InvalidOperationException("Soda lost prior records or did not ingest the new scan");
+            }
+            using (var snapshot = new ScanStore(backup, 2000, "NOREAD"))
+                if (snapshot.GetSyncState().Total != 6 || snapshot.GetSyncState().Pending != 1)
+                    throw new InvalidOperationException("Backup changed after local deletion or new upload");
+            Console.WriteLine("MQTT MAINTENANCE E2E PASS: backup, local-only clear, restart, new scan and Soda history preservation");
             Console.WriteLine("MQTT SODA E2E PASS: offline SQLite, restart, commit ACK, replay, conflict");
             return 0;
         }
