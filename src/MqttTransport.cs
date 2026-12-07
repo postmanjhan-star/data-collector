@@ -76,6 +76,16 @@ public static class MqttTransport
                     var result = await client.ConnectAsync(Options(cfg), timeout.Token);
                     if ((int)result.ResultCode != 0) throw new IOException($"MQTT connect rejected: {result.ResultCode}");
                     await PublishAsync(client, root+"/status", "online", true, timeout.Token);
+                    // Inventory is configuration metadata, not evidence that a physical scanner is connected.
+                    var devices = new List<object>();
+                    if (cfg.Edge.PrimaryTcpEnabled)
+                        devices.Add(new { device_id=cfg.DeviceId, role=cfg.Edge.PrimaryRole, kind="tcp-"+cfg.Mode });
+                    foreach (var d in cfg.Edge.Devices)
+                        devices.Add(new { device_id=d.DeviceId, role=d.Role, kind=d.Kind });
+                    var inventory = JsonSerializer.Serialize(new { schema_version=1, collector_id=cfg.CollectorId,
+                        environment=cfg.Edge.TestMode ? "test" : "production",
+                        agent_version=typeof(MqttTransport).Assembly.GetName().Version?.ToString() ?? "unknown", devices });
+                    await PublishAsync(client, root+"/inventory", inventory, true, timeout.Token);
                 }
                 AppLog.WriteLine($"[MQTT] Connected ({(cfg.Edge.TestMode ? "TEST" : "PRODUCTION")})");
                 DateTimeOffset nextHeartbeat = DateTimeOffset.MinValue;
