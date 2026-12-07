@@ -32,7 +32,7 @@ internal sealed class EdgeDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,35));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,65));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,148));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,175));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
         Controls.Add(root);
         var flags=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true};
@@ -65,7 +65,8 @@ internal sealed class EdgeDialog : Form
         _mqtt.Checked=Options.MqttEnabled;_managed.Checked=Options.ManagedMqtt;_host.Text=Options.MqttHost;_port.Value=Math.Clamp(Options.MqttPort,1,65535);_tls.Checked=Options.MqttTls;_user.Text=Options.MqttUsername;_prefix.Text=Options.MqttPrefix;
         _password.PlaceholderText=MqttSecrets.HasPassword?"已加密儲存":"選填密碼";
         var probe=Button("測試 Broker 連線",async (_,_)=>await ProbeAsync());
-        mqttPanel.Controls.AddRange(new Control[]{_mqtt,_managed,new Label{Text="Host",AutoSize=true},_host,new Label{Text="Port",AutoSize=true},_port,_tls,
+        var identity=Button("查看 / 複製安裝 UUID",(_,_)=>{try{string id=ManagedIdentity.LoadOrCreate(); Clipboard.SetText(id);MessageBox.Show(this,"安裝 UUID（已複製）:\n"+id+"\n請由 SODA 管理員核准及配置此設備的 MQTT 帳號與 ACL。","SODA 設備身分");}catch(Exception ex){MessageBox.Show(this,ex.Message,"無法取得安裝 UUID");}});
+        mqttPanel.Controls.AddRange(new Control[]{_mqtt,_managed,identity,new Label{Text="Host",AutoSize=true},_host,new Label{Text="Port",AutoSize=true},_port,_tls,
             new Label{Text="帳號",AutoSize=true},_user,_password,_clearPassword,new Label{Text="Topic prefix",AutoSize=true},_prefix,probe});
         root.Controls.Add(mqttPanel,0,3);
         var footer=new FlowLayoutPanel{Dock=DockStyle.Fill};
