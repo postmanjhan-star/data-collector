@@ -91,6 +91,15 @@ public static class AppLog
 public sealed class Settings
 {
     public List<ScannerProfile> ScannerProfiles { get; set; } = new();
+    // Missing or null Edge preserves the pre-v2 store and transport. Existing v2/v3 JSON
+    // already has an Edge object and keeps its original isolated database identity.
+    [System.Text.Json.Serialization.JsonPropertyName("Edge")]
+    public EdgeOptions? EdgeConfiguration { get; set; }
+    private readonly EdgeOptions _defaultEdge = new();
+    [System.Text.Json.Serialization.JsonIgnore]
+    public EdgeOptions Edge { get => EdgeConfiguration ?? _defaultEdge; set => EdgeConfiguration = value; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesEdge => EdgeConfiguration is not null;
     internal string TriggerOnHex { get; set; } = "";
     internal string TriggerOffHex { get; set; } = "";
     public string Mode { get; set; } = "connect";
@@ -126,6 +135,7 @@ public sealed class Settings
         if (string.IsNullOrWhiteSpace(cfg.DeviceId))
             throw new ArgumentException("DeviceId is required");
         ScannerProfile.ValidateAll(cfg.ScannerProfiles, cfg.ApiPort);
+        if (cfg.UsesEdge) cfg.Edge.Validate(cfg);
         ServerSyncSettings.Validate(cfg.SyncEnabled, cfg.CollectorId, cfg.ServerUrl,
             cfg.SyncIntervalSeconds, cfg.SyncBatchSize);
         if (string.IsNullOrWhiteSpace(cfg.DatabasePath))
@@ -194,6 +204,8 @@ public sealed partial class ScanStore : IDisposable
     readonly SqliteConnection _db;
     readonly object _gate = new();
     readonly Dictionary<(string, string), long> _recent = new();
+    readonly Dictionary<string, DateTimeOffset> _sessionScans = new(StringComparer.Ordinal);
+    public Dictionary<string, DateTimeOffset> SessionScans() { lock (_gate) return new(_sessionScans, StringComparer.Ordinal); }
     long _count;
     readonly int _dedupMs;
     readonly string _noRead;
@@ -224,6 +236,7 @@ public sealed partial class ScanStore : IDisposable
             );
             CREATE INDEX IF NOT EXISTS idx_scans_received ON scans(received_at_utc);
             CREATE INDEX IF NOT EXISTS idx_scans_barcode ON scans(barcode);
+            CREATE TABLE IF NOT EXISTS mqtt_delivered(event_id TEXT PRIMARY KEY, delivered_at_utc TEXT NOT NULL);
             """;
         cmd.ExecuteNonQuery();
         UpgradeSyncSchema();
@@ -255,6 +268,7 @@ public sealed partial class ScanStore : IDisposable
             cmd.Parameters.AddWithValue("$duplicate", dupe ? 1 : 0);
             cmd.Parameters.AddWithValue("$noRead", noRead ? 1 : 0);
             cmd.ExecuteNonQuery();
+            _sessionScans[device] = DateTimeOffset.UtcNow;
             _count++;
             if (_count % 1000 == 0)
             {
@@ -596,6 +610,8 @@ public static class SelfTest
             ScannerProfilesSelfTest.RunAsync().GetAwaiter().GetResult();
             IndustrialDiagnostics.SelfTestAsync().GetAwaiter().GetResult();
             SyncSelfTest.Run();
+            EdgeSelfTest.Run();
+            ManagedProtocol.SelfTest();
             Console.WriteLine("SELFTEST PASS: TCP framing, SQLite, duplicate marking and NOREAD.");
             return 0;
         }
@@ -719,19 +735,25 @@ public static class Program
             string configPath = SimulatorRunner.Arg(args, "--config", Path.Combine(dataDir, "config.json"));
             ConfigBootstrap.EnsureWhenDefault(configPath);
             Settings cfg = Settings.Load(configPath);
+            if (cfg.UsesEdge)
+            {
+                if (cfg.Edge.Devices.Any(d => d.Kind == "hid")) throw new InvalidOperationException("HID requires the Desktop GUI.");
+                EdgeRuntime.Prepare(cfg);
+            }
             using var store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
             var api = LocalApi.RunAsync(store, cfg.ApiPort, stop.Token);
-            var collector = CollectorRunner.RunAsync(cfg, store, stop.Token);
+            var collector = cfg.UsesEdge ? EdgeRuntime.RunInputsAsync(cfg, store, stop.Token) : CollectorRunner.RunAsync(cfg, store, stop.Token);
+            var mqtt = MqttTransport.RunAsync(cfg, store, stop.Token);
             using var sync = new SyncAgent(cfg, store);
             var syncTask = sync.RunAsync(stop.Token);
             // If any worker exits unexpectedly, stop the other workers instead of hiding a fault.
-            var finished = await Task.WhenAny(api, collector, syncTask);
+            var finished = await Task.WhenAny(api, collector, syncTask, mqtt);
             if (!stop.IsCancellationRequested)
             {
                 AppLog.WriteLine("[Collector] A worker terminated; shutting down.");
                 stop.Cancel();
             }
-            try { await Task.WhenAll(api, collector, syncTask); }
+            try { await Task.WhenAll(api, collector, syncTask, mqtt); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             // Preserve failures from a completed worker (a fault must not look successful).
             if (finished.IsFaulted) await finished;
