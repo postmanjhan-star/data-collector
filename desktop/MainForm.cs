@@ -349,7 +349,7 @@ internal sealed partial class MainForm : Form
                     _rawKeyboard = new RawKeyboardWindow(cfg.Edge.Devices, (d, code) =>
                     {
                         _store?.Save(System.Text.Encoding.UTF8.GetBytes(code), d.DeviceId, d.Endpoint);
-                        _store?.SetDeviceState(d.DeviceId, "connected");
+                        _store?.SetDeviceState(d.DeviceId, "detected"); // raw input observed, not continuous link health
                     });
             }
             foreach (var id in _activeDeviceIds) _store.SetDeviceState(id, "starting");
