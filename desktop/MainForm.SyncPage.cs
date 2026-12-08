@@ -73,18 +73,21 @@ internal sealed partial class MainForm
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 770, ColumnCount = 2, RowCount = 3
+            Dock = DockStyle.Top, Height = 826, ColumnCount = 2, RowCount = 3
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 638));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 694));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
 
-        var settings = SettingsCard("伺服器連線設定", "HTTPS / 舊版 MQTT Shadow · 非 SODA v3");
+        var settings = SettingsCard("伺服器連線設定", "SODA v3 / HTTPS / 舊版 MQTT Shadow");
         settings.Margin = new Padding(0, 0, 12, 7);
         var controls = SettingsGrid();
-        AddModernField(controls, "背景同步", _syncEnabled);
+        _edgeSettingsButton.Name = "EdgeSettingsAction";
+        _edgeSettingsButton.Click += (_, _) => ShowEdgeSettings();
+        AddModernField(controls, "SODA / USB", _edgeSettingsButton);
+        AddModernField(controls, "舊版背景同步", _syncEnabled);
         AddModernField(controls, "傳輸方式", _transportChoice);
         AddModernField(controls, "Collector ID", _collectorId);
         AddModernField(controls, "接收端 URL", _serverUrl);
@@ -156,7 +159,7 @@ internal sealed partial class MainForm
         root.Controls.Add(save, 0, 0);
         _transportHint.Name = "TransportHelp";
         stateContent.Controls.Add(_transportHint, 0, 5);
-        var bottom = MLabel("首次啟用將補傳此 SQLite 的所有待上傳資料；MQTT 目前只支援 Shadow Mode，不扣料。\n離線資料會保留，只有 Soda 入庫回執才能標記已同步。", 9, false, Color.FromArgb(130, 83, 27));
+        var bottom = MLabel("首次啟用將補傳此 SQLite 的所有待上傳資料；SODA v3 使用獨立資料庫；舊版 MQTT Shadow 不扣料。\n離線資料會保留，只有 Soda 入庫回執才能標記已同步。", 9, false, Color.FromArgb(130, 83, 27));
         bottom.Name = "SyncWarning";
         root.SetColumnSpan(bottom, 2);
         root.Controls.Add(bottom, 0, 2);
@@ -212,6 +215,7 @@ internal sealed partial class MainForm
     private void RefreshSyncDisplay()
     {
         if (_store is null) return;
+        if (DisplayEdgeMqtt()) return;
         var state = _store.GetSyncState();
         _syncPending.Text = state.Pending.ToString("N0");
         _syncSynced.Text = state.Synced.ToString("N0");
@@ -265,6 +269,16 @@ internal sealed partial class MainForm
         try
         {
             var value = ReadForm();
+            if (value.Edge is { MqttEnabled: true })
+            {
+                if (_collectorCts != null) throw new InvalidOperationException("請先停止收集再測試 MQTT 設定");
+                var cfg = value.ToCore();
+                cfg.Edge.Validate(cfg);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await MqttTransport.ProbeAsync(cfg, timeout.Token);
+                MessageBox.Show(this, "Broker 連線及認證成功；未發送掃碼，尚未驗證 SODA ACK。", "SODA MQTT");
+                return;
+            }
             ServerSyncSettings.Validate(true, value.CollectorId, value.ServerUrl,
                 value.SyncIntervalSeconds, value.SyncBatchSize);
             if (MqttBatchTransport.IsMqtt(value.ServerUrl))
