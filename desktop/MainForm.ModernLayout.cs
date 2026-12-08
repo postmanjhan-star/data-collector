@@ -16,7 +16,6 @@ internal sealed partial class MainForm
         BackColor = Color.White, ForeColor = Color.FromArgb(63, 80, 103),
         Font = new Font("Consolas", 9.25f)
     };
-    private readonly Button _discover = new() { Text = "⌕  搜尋掃描器" };
     private readonly Button _overviewTab = NavButton("概覽");
     private readonly Button _settingsTab = NavButton("設備設定");
     private readonly Button _logsTab = NavButton("運作日誌");
@@ -82,26 +81,23 @@ internal sealed partial class MainForm
         header.Controls.Add(_status, 2, 0);
         root.Controls.Add(header, 0, 0);
 
-        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0, 4, 0, 9) };
+        var actions = new TableLayoutPanel { Name = "CollectorActions", Dock = DockStyle.Fill, ColumnCount = 4, Margin = new Padding(0, 4, 0, 9) };
         // Proportional command widths prevent the final command from consuming half the window.
-        foreach (float width in new[] { 21f, 14f, 20f, 22f, 23f })
+        foreach (float width in new[] { 28f, 17f, 27f, 28f })
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
         PrepareAction(_start, "▶  啟動收集", BlueModern);
         PrepareAction(_stop, "■  停止", Color.FromArgb(110, 128, 152));
         PrepareAction(_simulate, "模擬掃描", Color.White, InkModern);
-        PrepareAction(_discover, "設備設定", Color.White, BlueModern);
         _start.Click += (_, _) => StartCollector();
         _stop.Click += async (_, _) => await StopCollectorAsync();
         _simulate.Click += async (_, _) => await ToggleSimulatorAsync();
-        _discover.Click += (_, _) => SwitchPage(1);
         actions.Controls.Add(_start, 0, 0);
         actions.Controls.Add(_stop, 1, 0);
         actions.Controls.Add(_simulate, 2, 0);
-        actions.Controls.Add(_discover, 3, 0);
         var quickTest = MButton("準備離線測試", BlueModern, true);
         quickTest.AccessibleName = "準備獨立離線測試";
         quickTest.Click += (_, _) => PrepareOfflineTest();
-        actions.Controls.Add(quickTest, 4, 0);
+        actions.Controls.Add(quickTest, 3, 0);
         root.Controls.Add(actions, 0, 1);
 
         var nav = new FlowLayoutPanel
