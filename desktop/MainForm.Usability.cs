@@ -106,7 +106,17 @@ internal sealed partial class MainForm
             form.Size = new Size(1100, 740);
             form.PerformLayout();
             Application.DoEvents();
+            var toolbar = form.Controls.Find("CollectorActions", true).Single();
+            if (toolbar.Controls.OfType<Button>().Count() != 4 ||
+                toolbar.Controls.OfType<Button>().Any(button => button.Text == "設備設定"))
+                throw new InvalidOperationException("Duplicate device settings action");
             form.SwitchPage(3);
+            foreach (string action in new[] { "SaveSyncAction", "ProbeServerAction" })
+            {
+                var button = form.Controls.Find(action, true).Single();
+                if (!button.Visible || button.Top >= 60)
+                    throw new InvalidOperationException("Sync action not in the top row: " + action);
+            }
             form._transportChoice.SelectedIndex = 2;
             if (form._serverUrl.Text != "mqtt://127.0.0.1:1883") throw new InvalidOperationException("MQTT preset failed");
             form._serverUrl.Text = "mqtts://broker.example:8883";
