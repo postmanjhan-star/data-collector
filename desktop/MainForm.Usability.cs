@@ -114,7 +114,7 @@ internal sealed partial class MainForm
             foreach (string action in new[] { "SaveSyncAction", "ProbeServerAction" })
             {
                 var button = form.Controls.Find(action, true).Single();
-                if (!button.Visible || button.Top >= 60)
+                if (!button.Visible || button.Parent is not TableLayoutPanel table || table.GetRow(button) != 0)
                     throw new InvalidOperationException("Sync action not in the top row: " + action);
             }
             form._transportChoice.SelectedIndex = 2;
