@@ -122,7 +122,7 @@ internal sealed partial class MainForm
         for (int i = 0; i < 3; i++) counters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
         _syncPending.Name = "SyncPending"; _syncSynced.Name = "SyncSynced"; _syncRejected.Name = "SyncRejected";
         counters.Controls.Add(SyncCounter("待上傳", _syncPending, Color.FromArgb(181, 110, 31)), 0, 0);
-        counters.Controls.Add(SyncCounter("已同步", _syncSynced, Color.FromArgb(24, 145, 105)), 1, 0);
+        counters.Controls.Add(SyncCounter("已確認", _syncSynced, Color.FromArgb(24, 145, 105)), 1, 0);
         counters.Controls.Add(SyncCounter("遭拒收", _syncRejected, Color.FromArgb(178, 71, 67)), 2, 0);
         stateContent.Controls.Add(counters, 0, 0);
         _syncStatusText.Font = new Font("Microsoft JhengHei UI", 10.5f, FontStyle.Bold);
