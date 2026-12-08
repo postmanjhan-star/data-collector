@@ -27,6 +27,16 @@ internal sealed partial class MainForm
     private void RefreshDeviceHealth()
     {
         if (_store == null || _stopping) return;
+        if (_activeEdgeConfig is { UsesEdge: true } cfg && cfg.Edge.Devices.Any(d => d.Kind == "hid"))
+        {
+            try
+            {
+                var paths = RawKeyboardWindow.ListKeyboards().ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in cfg.Edge.Devices.Where(d => d.Kind == "hid"))
+                    _store.SetDeviceState(d.DeviceId, paths.Contains(d.Endpoint) ? "detected" : "retrying");
+            }
+            catch { foreach (var d in cfg.Edge.Devices.Where(d => d.Kind == "hid")) _store.SetDeviceState(d.DeviceId, "unknown"); }
+        }
         var snapshots = _store.DeviceSnapshots().ToDictionary(x => x.DeviceId, x => x.State, StringComparer.Ordinal);
         var result = SummarizeDeviceHealth(_activeDeviceIds.Select(id => snapshots.GetValueOrDefault(id, "unknown")).ToArray());
         SetStatus(result.Text, result.Healthy ? Success : Warning);
