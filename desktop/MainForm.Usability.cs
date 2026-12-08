@@ -22,7 +22,9 @@ internal sealed partial class MainForm
             }
         }
         bool mqtt = url.StartsWith("mqtts://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("mqtt://", StringComparison.OrdinalIgnoreCase);
-        _transportHint.Text = mqtt
+        _transportHint.Text = _edge is { MqttEnabled: true } edge
+            ? $"目前設定：{(edge.TestMode ? "測試" : "正式")} · {(edge.IsManaged ? "SODA v3" : "舊版 Edge MQTT")} · {edge.MqttHost}:{edge.MqttPort}"
+            : mqtt
             ? $"MQTT 帳號 = Collector ID；{_collectorId.Text.Trim()}；僅 smt/test/v1"
             : "HTTP：輸入完整 /scans/batch URL，跨機器使用 HTTPS";
         _serverKey.PlaceholderText = mqtt ? "留空保留原密碼（DPAPI）" : "留空保留原 API Key（DPAPI）";
@@ -51,6 +53,9 @@ internal sealed partial class MainForm
         if (_scannerProfiles.Count > 0)
             foreach (Control c in new Control[] { _mode, _host, _device, _port, _framing, _reconnect, _idleGap })
                 c.Enabled = false;
+        if (_edge is { MqttEnabled: true } || _edge is { TestMode: true })
+            foreach (Control c in new Control[] { _syncEnabled, _serverUrl, _serverKey, _transportChoice, _showSecret, _syncInterval, _batchSize })
+                c.Enabled = false;
         RefreshDiscoveryAvailability();
     }
 
@@ -72,6 +77,7 @@ internal sealed partial class MainForm
         }
         if (MessageBox.Show(this, "將目前表單改為離線模擬設定，使用新的 SQLite 並停用背景上傳。原資料庫不變；請先備份原設定，確認後再啟動收集。", "準備離線測試", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         _scannerProfiles.Clear();
+        if (_edge is not null) _edge = new HF811Collector.EdgeOptions(); // isolated, MQTT disabled
         if (MessageBox.Show(this, "是否使用上下雙掃模擬？\n是：兩台本機 TCP 掃描器；否：原本單台模擬。", "模擬設備", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
         {
             _scannerProfiles.Add(new ScannerProfile { DeviceId = "SIM-UPPER", Port = 55256 });
@@ -111,6 +117,7 @@ internal sealed partial class MainForm
                 toolbar.Controls.OfType<Button>().Any(button => button.Text == "設備設定"))
                 throw new InvalidOperationException("Duplicate device settings action");
             form.SwitchPage(3);
+            if (form.Controls.Find("EdgeSettingsAction", true).Length != 1) throw new InvalidOperationException("Missing SODA configuration entry");
             foreach (string action in new[] { "SaveSyncAction", "ProbeServerAction" })
             {
                 var button = form.Controls.Find(action, true).Single();
