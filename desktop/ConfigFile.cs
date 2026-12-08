@@ -5,6 +5,7 @@ namespace HF811Collector.Desktop;
 internal sealed class CollectorOptions
 {
     public List<HF811Collector.ScannerProfile> ScannerProfiles { get; set; } = new();
+    public HF811Collector.EdgeOptions? Edge { get; set; }
     public string Mode { get; set; } = "connect";
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 55256;
@@ -37,11 +38,13 @@ internal sealed class CollectorOptions
         HF811Collector.ScannerProfile.ValidateAll(ScannerProfiles, ApiPort);
         HF811Collector.ServerSyncSettings.Validate(SyncEnabled, CollectorId, ServerUrl,
             SyncIntervalSeconds, SyncBatchSize);
+        Edge?.Validate(ToCore());
     }
 
     public HF811Collector.Settings ToCore() => new()
     {
         ScannerProfiles = ScannerProfiles,
+        EdgeConfiguration = Edge,
         Mode = Mode,
         Host = Host,
         Port = Port,
