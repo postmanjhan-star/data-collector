@@ -66,7 +66,7 @@ internal sealed partial class MainForm : Form
     public MainForm(bool startHidden)
     {
         _startHidden = startHidden;
-        Text = "HF811 Collector · 產線條碼接收";
+        Text = $"Data Collector {typeof(MainForm).Assembly.GetName().Version?.ToString(3)} · Edge Agent";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(830, 660);
         Size = new Size(1030, 750);
@@ -291,6 +291,7 @@ internal sealed partial class MainForm : Form
             }
             ConfigFile.Save(options);
             RefreshSecretStatus();
+            RefreshEdgeOverview();
             if (notify)
                 MessageBox.Show(_collectorCts is null
                     ? "已儲存設定。"
@@ -328,6 +329,8 @@ internal sealed partial class MainForm : Form
             }
 
             _store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
+            _activeEdgeConfig = cfg;
+            MqttTransport.ResetManagedStatus();
             if (cfg.Edge.Devices.Any(d => d.Kind == "hid"))
                 _rawKeyboard = new RawKeyboardWindow(cfg.Edge.Devices, (d, code) =>
                 {
@@ -418,6 +421,8 @@ internal sealed partial class MainForm : Form
             cts.Dispose();
             _stopping = false;
             SetStatus("已停止", Muted);
+            _activeEdgeConfig = null;
+            RefreshEdgeOverview();
             UpdateButtons();
         }
     }
@@ -478,6 +483,7 @@ internal sealed partial class MainForm : Form
 
     private void RefreshCounters()
     {
+        RefreshEdgeOverview();
         if (_store is null) return;
         try
         {
@@ -509,7 +515,7 @@ internal sealed partial class MainForm : Form
         {
             AppendLog(message);
             if (message.Contains("Scanner connected", StringComparison.Ordinal))
-                SetStatus("已連線", Success);
+                SetStatus("收集中", Success);
             else if (message.Contains("Connecting to", StringComparison.Ordinal) ||
                      message.Contains("Listening on", StringComparison.Ordinal))
                 SetStatus("正在連線", Warning);

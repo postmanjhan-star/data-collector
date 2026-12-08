@@ -28,7 +28,7 @@ internal sealed partial class MainForm
     {
         if (_collectorCts != null || _simulatorCts != null || _stopping)
         { MessageBox.Show(this, "請先停止 Collector 與模擬器。"); return; }
-        if (MessageBox.Show(this, "只清除本機 v2 測試資料與 MQTT 待傳／確認紀錄。正式資料、舊版資料、設備設定及伺服器已收到的資料不會刪除。確定？",
+        if (MessageBox.Show(this, "只清除目前傳輸模式的本機測試資料與 MQTT 待傳／確認紀錄。正式資料、舊版資料、設備設定及伺服器已收到的資料不會刪除。確定？",
             "清空測試資料", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         try
         {

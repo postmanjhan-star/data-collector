@@ -1,3 +1,4 @@
+using HF811Collector;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -33,8 +34,8 @@ internal sealed partial class MainForm
     private void BuildModernLayout()
     {
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(940, 660);
-        Size = new Size(1100, 770);
+        MinimumSize = new Size(940, 720);
+        Size = new Size(1120, 840);
         BackColor = Color.FromArgb(246, 248, 252);
 
         SuspendLayout();
@@ -64,8 +65,8 @@ internal sealed partial class MainForm
         var titles = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, Margin = Padding.Empty };
         titles.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         titles.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        titles.Controls.Add(MLabel("Data Collector v2", 21, true, InkModern), 0, 0);
-        titles.Controls.Add(MLabel("產線設備連線  /  條碼資料收集與診斷", 9.5f, false, MutedModern), 0, 1);
+        titles.Controls.Add(MLabel($"Data Collector {typeof(MainForm).Assembly.GetName().Version?.ToString(3)}", 21, true, InkModern), 0, 0);
+        titles.Controls.Add(MLabel("Edge Agent · SODA 管理 / 本機收碼與離線暫存", 9.5f, false, MutedModern), 0, 1);
         header.Controls.Add(titles, 1, 0);
         _status.AutoSize = false;
         _status.Dock = DockStyle.Fill;
@@ -129,29 +130,36 @@ internal sealed partial class MainForm
     {
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor };
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 122));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 140));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.Controls.Add(grid);
 
         var connectionCard = MCard();
         connectionCard.Margin = new Padding(0, 0, 0, 12);
-        var connection = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3 };
-        connection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70));
-        connection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
-        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        var connection = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5 };
+        connection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 72));
+        connection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
+        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
         connection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        connection.Controls.Add(MLabel("目前設備連線", 10, true, InkModern), 0, 0);
-        _connectionLine.Font = new Font("Segoe UI", 15.5f, FontStyle.Bold);
+        connection.Controls.Add(MLabel("Edge Agent · 管理與同步", 12, true, InkModern), 0, 0);
+        var manage = MLink("設備 / MQTT 設定 →");
+        manage.Click += (_, _) => ShowEdgeSettings();
+        connection.Controls.Add(manage, 1, 0);
+        _connectionLine.Font = new Font("Microsoft JhengHei UI", 11, FontStyle.Bold);
         _connectionLine.TextAlign = ContentAlignment.MiddleLeft;
         connection.Controls.Add(_connectionLine, 0, 1);
+        var copy = MLink("查看 / 複製 UUID");
+        copy.Click += (_, _) => CopyInstallationIdentity();
+        connection.Controls.Add(copy, 1, 1);
+        connection.Controls.Add(_managedBroker, 0, 2); connection.SetColumnSpan(_managedBroker, 2);
+        connection.Controls.Add(_managedReceipt, 0, 3); connection.SetColumnSpan(_managedReceipt, 2);
         _networkNote.Font = new Font("Microsoft JhengHei UI", 9f);
         _networkNote.TextAlign = ContentAlignment.MiddleLeft;
-        connection.Controls.Add(_networkNote, 0, 2);
-        var link = MLink("搜尋網路設備  →");
-        link.Click += (_, _) => ShowDiscovery();
-        connection.Controls.Add(link, 1, 1);
+        connection.Controls.Add(_networkNote, 0, 4); connection.SetColumnSpan(_networkNote, 2);
         connectionCard.Controls.Add(connection);
         grid.Controls.Add(connectionCard, 0, 0);
 
@@ -164,26 +172,23 @@ internal sealed partial class MainForm
         grid.Controls.Add(stats, 0, 1);
 
         var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 37));
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 63));
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
+        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
         var latest = MCard();
         latest.Margin = new Padding(0, 8, 10, 0);
         var latestContent = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4 };
-        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
-        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         latestContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        latestContent.Controls.Add(MLabel("最新條碼", 12, true, InkModern), 0, 0);
+        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
+        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        latestContent.Controls.Add(MLabel("掃碼設備 · 本次收碼紀錄", 11, true, InkModern), 0, 0);
+        latestContent.Controls.Add(_deviceSummary, 0, 1);
+        latestContent.Controls.Add(MLabel("最近條碼（本機）", 9, false, MutedModern), 0, 2);
         _lastCode.AutoSize = false;
         _lastCode.Dock = DockStyle.Fill;
-        _lastCode.Font = new Font("Consolas", 13f, FontStyle.Bold);
+        _lastCode.Font = new Font("Consolas", 11f, FontStyle.Bold);
         _lastCode.AutoEllipsis = true;
-        _lastCode.TextAlign = ContentAlignment.MiddleLeft;
-        latestContent.Controls.Add(_lastCode, 0, 1);
-        latestContent.Controls.Add(MLabel("資料保存在 SQLite，可從資料夾查閱完整紀錄。", 9.5f, false, MutedModern), 0, 2);
-        var folder = MLink("開啟資料與日誌資料夾  →");
-        folder.Click += (_, _) => OpenDataFolder();
-        latestContent.Controls.Add(folder, 0, 3);
+        latestContent.Controls.Add(_lastCode, 0, 3);
         latest.Controls.Add(latestContent);
         bottom.Controls.Add(latest, 0, 0);
 
@@ -223,7 +228,7 @@ internal sealed partial class MainForm
         left.Margin = new Padding(0, 0, 10, 8);
         var leftGrid = SettingsGrid();
         AddModernField(leftGrid, "連線模式", _mode);
-        var edge = MButton("USB / COM / 多設備設定", BlueModern, true);
+        var edge = MButton("多設備 / SODA MQTT 設定", BlueModern, true);
         edge.Click += (_, _) => ShowEdgeSettings();
         AddModernField(leftGrid, "設備管理", edge);
         AddModernField(leftGrid, "Scanner IP / Host", _host);
@@ -314,10 +319,7 @@ internal sealed partial class MainForm
 
     private void UpdateConnectionLine()
     {
-        _connectionLine.Text = $"{(_edge.TestMode ? "測試" : "正式")}設定 · " + (_edge.PrimaryTcpEnabled ? $"{_host.Text.Trim()} : {_port.Value}" : "主 TCP 停用") + $" · 額外設備 {_edge.Devices.Count}";
-        _networkNote.Text = _mode.SelectedItem?.ToString() == "listen"
-            ? "TCP Client 模式 · Collector 在本機監聽，等待掃描器主動連入"
-            : "TCP Server 模式 · Collector 主動連線至掃描器";
+        RefreshEdgeOverview();
     }
 
     private void ShowDiscovery()

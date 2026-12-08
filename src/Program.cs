@@ -173,6 +173,8 @@ public sealed partial class ScanStore : IDisposable
     readonly object _gate = new();
     readonly Dictionary<(string, string), long> _recent = new();
     long _count;
+    readonly Dictionary<string, DateTimeOffset> _sessionScans = new(StringComparer.Ordinal);
+    public Dictionary<string, DateTimeOffset> SessionScans() { lock (_gate) return new(_sessionScans, StringComparer.Ordinal); }
     readonly int _dedupMs;
     readonly string _noRead;
     public ScanStore(string path, int dedupWindowMs, string noRead)
@@ -234,6 +236,7 @@ public sealed partial class ScanStore : IDisposable
             cmd.Parameters.AddWithValue("$duplicate", dupe ? 1 : 0);
             cmd.Parameters.AddWithValue("$noRead", noRead ? 1 : 0);
             cmd.ExecuteNonQuery();
+            _sessionScans[device] = DateTimeOffset.UtcNow;
             _count++;
             if (_count % 1000 == 0)
             {
