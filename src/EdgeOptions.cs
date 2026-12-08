@@ -38,6 +38,7 @@ public sealed class EdgeOptions
     {
         if (Devices is null || Devices.Count > 32) throw new ArgumentException("最多 32 個額外設備");
         if (!ValidRole(PrimaryRole)) throw new ArgumentException("主 TCP 設備角色無效");
+        ScannerProfile.ValidateAll(cfg.ScannerProfiles, cfg.ApiPort);
         bool hasProfiles = cfg.ScannerProfiles.Count > 0;
         if (hasProfiles && Devices.Any(d => d.Kind != "hid"))
             throw new ArgumentException("使用進階掃描器清單時，Edge 額外設備僅允許 USB HID；TCP / COM 請在掃描器清單管理");
@@ -46,6 +47,7 @@ public sealed class EdgeOptions
         if (MqttEnabled && cfg.SyncEnabled && !TestMode) throw new ArgumentException("正式模式請擇一使用 HTTP 或 MQTT，避免重複過站");
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var endpoints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var listenPorts = new HashSet<int> { cfg.ApiPort };
         foreach (var profile in cfg.ScannerProfiles)
         {
             if (!ids.Add(profile.DeviceId.Trim()))
@@ -57,6 +59,7 @@ public sealed class EdgeOptions
         {
             ids.Add(cfg.DeviceId);
             endpoints.Add($"tcp-{cfg.Mode}:{cfg.Host}:{cfg.Port}");
+            if (cfg.Mode == "listen" && !listenPorts.Add(cfg.Port)) throw new ArgumentException("掃描器與本機 API 監聽 Port 衝突");
         }
         foreach (var d in Devices)
         {
@@ -79,7 +82,7 @@ public sealed class EdgeOptions
             {
                 if (d.Port is < 1 or > 65535 || d.Framing is not ("lf" or "cr" or "crlf" or "idle"))
                     throw new ArgumentException("TCP 設備 Port 或分隔符無效");
-                if (d.Kind == "tcp-listen" && !IPAddress.TryParse(d.Endpoint, out _)) throw new ArgumentException("TCP listen 必須是本機 IP");
+                if (d.Kind == "tcp-listen" && (!IPAddress.TryParse(d.Endpoint, out _) || !listenPorts.Add(d.Port))) throw new ArgumentException("TCP listen 必須是本機 IP 且監聽 Port 不可衝突");
                 if (!TestMode && IsLoopback(d.Endpoint)) throw new ArgumentException("本機 TCP 模擬器只能使用測試模式");
             }
         }
@@ -138,6 +141,7 @@ public static class EdgeRuntime
             {
                 using var serial = new SerialPort(d.Endpoint, d.Port, Parity.None, 8, StopBits.One) { ReadTimeout = 250 };
                 serial.Open();
+                store.SetDeviceState(d.DeviceId, "connected");
                 AppLog.WriteLine($"[Serial] Connected: {d.DeviceId} / {d.Endpoint}");
                 var framer = new BarcodeFramer(d.Framing);
                 byte[] bytes = new byte[2048];
@@ -150,7 +154,7 @@ public static class EdgeRuntime
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-            { AppLog.WriteLine($"[Serial] {d.DeviceId}: {ex.Message}"); }
+            { store.SetDeviceState(d.DeviceId, "retrying"); AppLog.WriteLine($"[Serial] {d.DeviceId}: {ex.Message}"); }
             await Task.Delay(Math.Max(250, cfg.ReconnectMs), token);
         }
     }
