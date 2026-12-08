@@ -16,10 +16,11 @@ public sealed partial class ScanStore
             long total = Convert.ToInt64(count.ExecuteScalar());
             using var delete = _db.CreateCommand();
             delete.Transaction = tx;
-            delete.CommandText = "DELETE FROM scans";
+            delete.CommandText = "DELETE FROM mqtt_delivered; DELETE FROM scans";
             delete.ExecuteNonQuery();
             tx.Commit();
             _recent.Clear();
+            _sessionScans.Clear();
             _count = 0;
             return total;
         }
