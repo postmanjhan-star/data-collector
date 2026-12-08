@@ -9,7 +9,7 @@ internal sealed partial class MainForm
     private bool _manualSyncBusy;
     private bool _receiverProbeBusy;
     private bool _applyingSyncSettings;
-    private readonly ComboBox _transportChoice = Choice("HTTPS API", "MQTT TLS（測試）", "本機 MQTT（測試）", "本機 HTTP（測試）");
+    private readonly ComboBox _transportChoice = Choice("HTTPS API", "舊版 MQTT TLS（測試）", "本機 MQTT（測試）", "本機 HTTP（測試）");
     private readonly Label _transportHint = MLabel("", 9, false, MutedModern);
     private readonly CheckBox _showSecret = new() { Text = "顯示輸入中的密碼", AutoSize = true };
     private readonly CheckBox _syncEnabled = new()
@@ -35,7 +35,7 @@ internal sealed partial class MainForm
     private readonly Label _serverKeyState = new()
     {
         Dock = DockStyle.Fill, ForeColor = Color.FromArgb(101, 120, 142),
-        Text = "未設定憑證"
+        Text = "未設定帳密"
     };
     private readonly Label _syncPending = new()
     {
@@ -77,11 +77,11 @@ internal sealed partial class MainForm
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 638));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 638));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
 
-        var settings = SettingsCard("伺服器連線設定", "HTTPS / MQTT（測試） · 失敗自動補傳");
+        var settings = SettingsCard("伺服器連線設定", "HTTPS / 舊版 MQTT Shadow · 非 SODA v3");
         settings.Margin = new Padding(0, 0, 12, 7);
         var controls = SettingsGrid();
         AddModernField(controls, "背景同步", _syncEnabled);
@@ -95,7 +95,7 @@ internal sealed partial class MainForm
         _showSecret.Name = "ShowSecret";
         _showSecret.AutoSize = false;
         _showSecret.TextAlign = ContentAlignment.MiddleLeft;
-        AddModernField(controls, "憑證狀態", _serverKeyState);
+        AddModernField(controls, "帳密儲存狀態", _serverKeyState);
         AddModernField(controls, "密碼顯示", _showSecret);
         _showSecret.CheckedChanged += (_, _) => _serverKey.UseSystemPasswordChar = !_showSecret.Checked;
         _transportChoice.SelectedIndexChanged += (_, _) => TransportChoiceChanged();
@@ -104,7 +104,7 @@ internal sealed partial class MainForm
         AddModernField(controls, "同步間隔（秒）", _syncInterval);
         AddModernField(controls, "每批最大筆數", _batchSize);
         settings.Controls.Add(controls, 0, 1);
-        root.Controls.Add(settings, 0, 0);
+        root.Controls.Add(settings, 0, 1);
 
         var status = SettingsCard("同步狀態", "僅統計伺服器已確認的紀錄");
         status.Margin = new Padding(12, 0, 0, 7);
@@ -126,9 +126,8 @@ internal sealed partial class MainForm
         stateContent.Controls.Add(_syncStatusText, 0, 1);
         stateContent.Controls.Add(_syncLastSuccess, 0, 2);
         stateContent.Controls.Add(_syncErrorText, 0, 3);
-        var controlsRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
-        controlsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
-        controlsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
+        var controlsRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1 };
+        controlsRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _syncNow.Dock = DockStyle.Fill;
         _syncNow.BackColor = BlueModern;
         _syncNow.ForeColor = Color.White;
@@ -141,18 +140,22 @@ internal sealed partial class MainForm
         controlsRow.Controls.Add(_syncNow, 0, 0);
         var health = MButton("測試伺服器連線", BlueModern, true);
         health.Click += async (_, _) => await TestReceiverAsync();
-        controlsRow.Controls.Add(health, 1, 0);
+        health.Name = "ProbeServerAction";
+        health.Dock = DockStyle.Left;
+        health.Width = 200;
+        root.Controls.Add(health, 1, 0);
         stateContent.Controls.Add(controlsRow, 0, 4);
         status.Controls.Add(stateContent, 0, 1);
-        root.Controls.Add(status, 1, 0);
+        root.Controls.Add(status, 1, 1);
 
         var save = MButton("儲存同步設定", BlueModern);
+        save.Name = "SaveSyncAction";
         save.Click += (_, _) => SaveSettings();
         save.Dock = DockStyle.Left;
         save.Width = 190;
-        root.Controls.Add(save, 0, 1);
+        root.Controls.Add(save, 0, 0);
         _transportHint.Name = "TransportHelp";
-        root.Controls.Add(_transportHint, 1, 1);
+        stateContent.Controls.Add(_transportHint, 0, 5);
         var bottom = MLabel("首次啟用將補傳此 SQLite 的所有待上傳資料；MQTT 目前只支援 Shadow Mode，不扣料。\n離線資料會保留，只有 Soda 入庫回執才能標記已同步。", 9, false, Color.FromArgb(130, 83, 27));
         bottom.Name = "SyncWarning";
         root.SetColumnSpan(bottom, 2);
