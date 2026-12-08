@@ -72,7 +72,12 @@ internal sealed partial class MainForm
         finally { _maintenanceBusy = false; UpdateButtons(); }
     }
 
-    private static Settings MaintenanceSettings() => ConfigFile.Load().ToCore();
+    private static Settings MaintenanceSettings()
+    {
+        var cfg = ConfigFile.Load().ToCore();
+        if (cfg.UsesEdge) EdgeRuntime.Prepare(cfg);
+        return cfg;
+    }
 
     private static bool ConfirmMaintenance(Form owner, string title, string details) =>
         MessageBox.Show(owner, details, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
@@ -84,6 +89,7 @@ internal sealed partial class MainForm
     private void ClearLocalScanHistory(Form owner)
     {
         var cfg = MaintenanceSettings();
+        if (cfg.UsesEdge && !cfg.Edge.TestMode) { MaintenanceInfo(owner, "正式 Edge 資料禁止清除。請切換測試環境。"); return; }
         string path = Path.GetFullPath(cfg.DatabasePath);
         if (!File.Exists(path)) { MaintenanceInfo(owner, "尚無本機掃碼資料庫。"); ResetScanCounters(); return; }
         using var store = new ScanStore(path, cfg.DedupWindowMs, cfg.NoReadValue);
@@ -91,7 +97,7 @@ internal sealed partial class MainForm
         if (state.Total == 0) { ResetScanCounters(); MaintenanceInfo(owner, "目前沒有掃碼紀錄。"); return; }
         if (!ConfirmMaintenance(owner, "確認清除本機掃碼紀錄",
             $"資料庫：{path}\n\n全部 {state.Total:N0} 筆（待上傳 {state.Pending:N0}、已同步 {state.Synced:N0}、拒收 {state.Rejected:N0}）。\n" +
-            "目前無法自動區分測試與正式掃碼；此操作將刪除全部本機紀錄。待上傳資料將無法再同步。\n" +
+            "此操作將刪除上述資料庫的掃碼與同步紀錄。Edge 模式只允許清除測試庫；舊版資料須確認用途。待上傳資料將無法再同步。\n" +
             "已入庫的伺服器紀錄不會刪除。建議先備份。確定清除？")) return;
         long count = store.ClearScanHistory();
         ResetScanCounters();
@@ -139,6 +145,7 @@ internal sealed partial class MainForm
         ConfigFile.Save(defaults);
         Apply(defaults);
         if (File.Exists(SyncSecrets.SecretFile)) File.Delete(SyncSecrets.SecretFile);
+        MqttSecrets.Clear();
         RefreshSecretStatus();
         _total.Text = _accepted.Text = _duplicates.Text = _noReads.Text = "—";
         _lastCode.Text = "尚未啟動";
