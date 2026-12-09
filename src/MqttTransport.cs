@@ -14,14 +14,14 @@ public static class MqttSecrets
     static string LegacyFileName(string? dir = null) => Path.Combine(dir ?? DefaultDir, "mqtt-password.dpapi");
     static string EnvFileName(string environment, string? dir = null)
     {
-        string normalized = string.Equals(environment, "production", StringComparison.OrdinalIgnoreCase) ? "production" : "test";
+        string normalized = environment is "test" or "production" ? environment : throw new ArgumentException("Unknown MQTT environment", nameof(environment));
         return Path.Combine(dir ?? DefaultDir, $"mqtt-password-{normalized}.dpapi");
     }
 
     public static bool HasPassword => File.Exists(LegacyFileName()) || File.Exists(EnvFileName("test")) || File.Exists(EnvFileName("production"));
 
     public static bool HasPasswordForEnvironment(string environment, string? dir = null) =>
-        File.Exists(EnvFileName(environment, dir)) || File.Exists(LegacyFileName(dir));
+        File.Exists(EnvFileName(environment, dir));
 
     public static void SaveForEnvironment(string environment, string value, string? dir = null)
     {
@@ -33,9 +33,35 @@ public static class MqttSecrets
     {
         string scoped = EnvFileName(environment, dir);
         if (File.Exists(scoped)) return ReadFromPath(scoped);
-        // Backwards compatibility with Data Collector 2.2.0 single DPAPI file.
-        string legacy = LegacyFileName(dir);
-        return File.Exists(legacy) ? ReadFromPath(legacy) : "";
+        return ""; // Never use an unscoped legacy credential in either environment.
+    }
+
+    // Save new secret and settings as one compensating operation. Only encrypted bytes are backed up.
+    public static bool CommitForEnvironment(string environment, string? password, bool clear, Func<bool> saveSettings, string? dir = null)
+    {
+        string path = EnvFileName(environment, dir);
+        byte[]? before = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        bool committed = false;
+        try
+        {
+            if (clear) ClearForEnvironment(environment, dir);
+            if (password is not null) SaveForEnvironment(environment, password, dir);
+            committed = saveSettings();
+            return committed;
+        }
+        finally
+        {
+            if (!committed)
+            {
+                if (before is null) File.Delete(path);
+                else
+                {
+                    string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try { File.WriteAllBytes(tmp, before); File.Move(tmp, path, true); }
+                    finally { if (File.Exists(tmp)) File.Delete(tmp); }
+                }
+            }
+        }
     }
 
     public static void ClearForEnvironment(string environment, string? dir = null)
