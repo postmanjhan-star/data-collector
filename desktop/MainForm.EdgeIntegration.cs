@@ -16,12 +16,15 @@ internal sealed partial class MainForm
     private void ShowSodaEnrollment()
     {
         if (!CanConfigureEdge) return;
+        using var guard = new Mutex(false, "HF811Collector-Collector", out bool first);
+        if (!first) { MessageBox.Show(this, "請先停止另一個 Collector。"); return; }
         try
         {
             var draft = ReadForm();
             var cfg = draft.ToCore();
             using var dialog = new SodaEnrollmentDialog(cfg);
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.EnrolledEdge is null || dialog.Result is null) return;
+            if (!dialog.EnrolledEdge.TestMode && MessageBox.Show(this, "這是正式環境註冊碼。確認切換至正式資料庫與設備身分？", "正式模式確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             var previous = _edge;
             bool previousSync = _syncEnabled.Checked;
             _edge = dialog.EnrolledEdge;
@@ -70,7 +73,11 @@ internal sealed partial class MainForm
             bool previousSync = _syncEnabled.Checked;
             _edge = dialog.Options;
             if (_edge.MqttEnabled || _edge.TestMode) _syncEnabled.Checked = false;
-            if (!SaveSettings()) { _edge = previous; _syncEnabled.Checked = previousSync; }
+            bool saved = false;
+            try { saved = MqttSecrets.CommitForEnvironment(_edge.TestMode ? "test" : "production", dialog.PendingPassword, dialog.ClearPassword, () => SaveSettings(false)); }
+            finally { if (!saved) { _edge = previous; _syncEnabled.Checked = previousSync; } }
+            if (!saved) return;
+            MessageBox.Show(this, "已儲存設備設定與 MQTT 帳密。");
             UpdateButtons();
             RefreshTransportHint();
         }
