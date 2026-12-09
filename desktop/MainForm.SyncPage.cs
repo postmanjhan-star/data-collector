@@ -73,12 +73,12 @@ internal sealed partial class MainForm
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 826, ColumnCount = 2, RowCount = 3
+            Dock = DockStyle.Top, Height = 882, ColumnCount = 2, RowCount = 3
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 694));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 750));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
 
         var settings = SettingsCard("伺服器連線設定", "SODA v3 / HTTPS / 舊版 MQTT Shadow");
@@ -88,12 +88,8 @@ internal sealed partial class MainForm
         _edgeSettingsButton.Click += (_, _) => ShowEdgeSettings();
         _sodaEnrollButton.Name = "SodaEnrollAction";
         _sodaEnrollButton.Click += (_, _) => ShowSodaEnrollment();
-        var sodaActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        _sodaEnrollButton.Width = 148;
-        _edgeSettingsButton.Width = 158;
-        sodaActions.Controls.Add(_sodaEnrollButton);
-        sodaActions.Controls.Add(_edgeSettingsButton);
-        AddModernField(controls, "SODA 自動註冊", sodaActions);
+        AddModernField(controls, "SODA 自動註冊", _sodaEnrollButton);
+        AddModernField(controls, "手動設定", _edgeSettingsButton);
         AddModernField(controls, "舊版背景同步", _syncEnabled);
         AddModernField(controls, "傳輸方式", _transportChoice);
         AddModernField(controls, "Collector ID", _collectorId);
