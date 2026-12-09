@@ -21,12 +21,18 @@ internal sealed partial class MainForm
             var draft = ReadForm();
             var cfg = draft.ToCore();
             using var dialog = new SodaEnrollmentDialog(cfg);
-            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.EnrolledEdge is null) return;
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.EnrolledEdge is null || dialog.Result is null) return;
             var previous = _edge;
             bool previousSync = _syncEnabled.Checked;
             _edge = dialog.EnrolledEdge;
             _syncEnabled.Checked = false;
-            if (!SaveSettings()) { _edge = previous; _syncEnabled.Checked = previousSync; }
+            bool saved = false;
+            try
+            {
+                saved = MqttSecrets.CommitForEnvironment(_edge.TestMode ? "test" : "production", dialog.Result.MqttPassword, false, () => SaveSettings(false));
+            }
+            finally { if (!saved) { _edge = previous; _syncEnabled.Checked = previousSync; } }
+            if (!saved) { MessageBox.Show(this, "本機設定未儲存；舊密碼已保留。請由 SODA 重新簽發註冊碼。"); return; }
             UpdateButtons();
             RefreshTransportHint();
             AppendLog($"[SODA] 已透過 Enrollment Code 完成自動納管（{dialog.EnrolledEdge.MqttUsername} @ {dialog.EnrolledEdge.MqttHost}:{dialog.EnrolledEdge.MqttPort}）。");
@@ -36,6 +42,9 @@ internal sealed partial class MainForm
 
     private void ShowConnectionDiagnostics()
     {
+        if (!CanConfigureEdge) { MessageBox.Show(this, "請先停止 Collector 與模擬掃描，避免 Broker 踢除相同帳號的現行連線。"); return; }
+        using var guard = new Mutex(false, "HF811Collector-Collector", out bool first);
+        if (!first) { MessageBox.Show(this, "另一個 Collector 正在運作，請先停止。"); return; }
         try
         {
             var draft = ReadForm();
