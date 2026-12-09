@@ -91,11 +91,13 @@ public static class SodaDiagnostics
                 });
             try
             {
+                using var tlsCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                tlsCts.CancelAfter(TimeSpan.FromSeconds(8));
                 await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
                     TargetHost = edge.MqttHost,
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                }, token);
+                }, tlsCts.Token);
                 results.Add(new DiagnosticCheckItem("TLS Certificate Verification", "PASS", $"TLS 驗證通過（{ssl.SslProtocol} · SAN={edge.MqttHost}）"));
             }
             catch (Exception ex)
@@ -173,20 +175,9 @@ public static class SodaDiagnostics
             return results;
         }
 
-        // 6. Inventory / Heartbeat & SODA Application ACK separation
-        var link = MqttTransport.ManagedStatus;
-        results.Add(new DiagnosticCheckItem(
-            "Inventory / Heartbeat",
-            link.Phase == "ready" ? "PASS" : "INFO",
-            $"目前執行狀態：{link.Phase}（啟動收集後每 30 秒回報 Heartbeat）"));
-
-        results.Add(new DiagnosticCheckItem(
-            "SODA Application ACK",
-            link.LastAckUtc.HasValue ? "PASS" : "INFO",
-            link.LastAckUtc.HasValue
-                ? $"最近收到 SODA 入庫 ACK：{link.LastAckUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss}"
-                : "Broker 已接受連線，但尚未驗證 SODA Worker 入庫 ACK（請啟動收集並以測試掃碼確認）"));
-
+        // A diagnostic session only proves broker authentication and ACK subscription.
+        results.Add(new DiagnosticCheckItem("Inventory / Heartbeat", "INFO", "尚未驗證 SODA 接收；請啟動收集並檢查 SODA 的最新心跳。"));
+        results.Add(new DiagnosticCheckItem("SODA Application ACK", "INFO", "尚未驗證入庫 ACK；請使用測試環境實際掃碼。"));
         return results;
     }
 }
