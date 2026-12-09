@@ -109,7 +109,8 @@ public static class SodaEnrollmentClient
         if (!Uri.TryCreate(sodaServerUrl.Trim().TrimEnd('/'), UriKind.Absolute, out var uri))
             throw new ArgumentException("SODA Server URL 格式無效");
         bool isLoopback = EdgeOptions.IsLoopback(uri.Host);
-        if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) && !isLoopback)
+        if (uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0 ||
+            (uri.Scheme != "https" && !(uri.Scheme == "http" && isLoopback)))
             throw new ArgumentException("SODA 設備註冊必須使用受信任的 HTTPS 連線（僅本機 loopback 測試允許 HTTP）");
 
         string path = uri.AbsolutePath.TrimEnd('/');
@@ -170,9 +171,7 @@ public static class SodaEnrollmentClient
 
         if (!response.IsSuccessStatusCode)
         {
-            string detail = ExtractErrorDetail(body);
-            throw new InvalidOperationException(
-                $"SODA 設備註冊遭拒 (HTTP {(int)response.StatusCode})：{detail}");
+            throw new InvalidOperationException($"SODA 設備註冊遭拒 (HTTP {(int)response.StatusCode})；請確認註冊碼及伺服器設定。");
         }
 
         var result = JsonSerializer.Deserialize<SodaEnrollmentResult>(body)
@@ -188,7 +187,22 @@ public static class SodaEnrollmentClient
         {
             throw new InvalidDataException("SODA 回傳的 Installation UUID 與本機身分不符");
         }
+        ValidateProfile(result, installationId);
         return result;
+    }
+
+    public static void ValidateProfile(SodaEnrollmentResult result, string expectedId)
+    {
+        if (!Guid.TryParseExact(expectedId, "D", out var id) || id == Guid.Empty ||
+            result.InstallationId != id.ToString("D") || result.Environment is not ("test" or "production") ||
+            !result.MqttTls || result.MqttPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(result.MqttHost) ||
+            Uri.CheckHostName(result.MqttHost) == UriHostNameType.Unknown || result.TopicPrefix != "factory/collector" ||
+            result.TopicRoot != $"factory/collector/v3/{result.Environment}/{id:D}" || result.CredentialVersion < 1 ||
+            string.IsNullOrWhiteSpace(result.MqttPassword))
+            throw new InvalidDataException("SODA 回傳不符合安全的 MQTT v3 設備設定");
+        string username = $"edge-{(result.Environment == "test" ? "test" : "prod")}-{id:D}" +
+            (result.CredentialVersion == 1 ? "" : $"-v{result.CredentialVersion}");
+        if (result.MqttUsername != username) throw new InvalidDataException("SODA MQTT 帳號與設備身分不符");
     }
 
     /// <summary>
@@ -199,13 +213,14 @@ public static class SodaEnrollmentClient
         EdgeOptions? existing,
         string sodaServerUrl,
         SodaEnrollmentResult enrolled,
-        string? secretBaseDir = null)
+        string? secretBaseDir = null, bool persistSecret = true)
     {
         var updated = existing is null
             ? new EdgeOptions()
             : JsonSerializer.Deserialize<EdgeOptions>(JsonSerializer.Serialize(existing))!;
 
-        bool isTest = string.Equals(enrolled.Environment, "test", StringComparison.OrdinalIgnoreCase);
+        ValidateProfile(enrolled, enrolled.InstallationId);
+        bool isTest = enrolled.Environment == "test";
         updated.TestMode = isTest;
         updated.MqttEnabled = true;
         updated.ManagedMqtt = true;
@@ -219,7 +234,7 @@ public static class SodaEnrollmentClient
             updated.MqttCaSha256Fingerprint = enrolled.CaSha256Fingerprint.Trim();
 
         // Save password ONLY into Windows DPAPI scoped by environment (never config.json).
-        MqttSecrets.SaveForEnvironment(isTest ? "test" : "production", enrolled.MqttPassword, secretBaseDir);
+        if (persistSecret) MqttSecrets.SaveForEnvironment(isTest ? "test" : "production", enrolled.MqttPassword, secretBaseDir);
         return updated;
     }
 
