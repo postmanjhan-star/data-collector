@@ -36,32 +36,35 @@ public static class MqttSecrets
         return ""; // Never use an unscoped legacy credential in either environment.
     }
 
-    // Save new secret and settings as one compensating operation. Only encrypted bytes are backed up.
-    public static bool CommitForEnvironment(string environment, string? password, bool clear, Func<bool> saveSettings, string? dir = null)
+    static string EnvironmentFor(EdgeOptions edge) => edge.TestMode ? "test" : "production";
+    static string? Embedded(EdgeOptions edge) => edge.TestMode ? edge.MqttTestPasswordDpapi : edge.MqttProductionPasswordDpapi;
+    static byte[] Entropy(EdgeOptions edge) => Encoding.UTF8.GetBytes("HF811 MQTT configuration " + EnvironmentFor(edge));
+
+    public static bool HasConfigurationPassword(EdgeOptions edge, string? dir = null) =>
+        Embedded(edge) is { } stored ? stored.Length != 0 : HasPasswordForEnvironment(EnvironmentFor(edge), dir);
+
+    public static string ReadConfigurationPassword(EdgeOptions edge, string? dir = null)
     {
-        string path = EnvFileName(environment, dir);
-        byte[]? before = File.Exists(path) ? File.ReadAllBytes(path) : null;
-        bool committed = false;
-        try
+        var stored = Embedded(edge);
+        if (stored is null) return ReadForEnvironment(EnvironmentFor(edge), dir);
+        if (stored.Length == 0) return "";
+        byte[] raw = ProtectedData.Unprotect(Convert.FromBase64String(stored), Entropy(edge), DataProtectionScope.CurrentUser);
+        try { return Encoding.UTF8.GetString(raw); }
+        finally { CryptographicOperations.ZeroMemory(raw); }
+    }
+
+    public static void SetConfigurationPassword(EdgeOptions edge, string? password, bool clear = false)
+    {
+        if (password is null && !clear) return;
+        string stored = "";
+        if (password is not null)
         {
-            if (clear) ClearForEnvironment(environment, dir);
-            if (password is not null) SaveForEnvironment(environment, password, dir);
-            committed = saveSettings();
-            return committed;
+            byte[] raw = Encoding.UTF8.GetBytes(password);
+            try { stored = Convert.ToBase64String(ProtectedData.Protect(raw, Entropy(edge), DataProtectionScope.CurrentUser)); }
+            finally { CryptographicOperations.ZeroMemory(raw); }
         }
-        finally
-        {
-            if (!committed)
-            {
-                if (before is null) File.Delete(path);
-                else
-                {
-                    string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    try { File.WriteAllBytes(tmp, before); File.Move(tmp, path, true); }
-                    finally { if (File.Exists(tmp)) File.Delete(tmp); }
-                }
-            }
-        }
+        if (edge.TestMode) edge.MqttTestPasswordDpapi = stored;
+        else edge.MqttProductionPasswordDpapi = stored;
     }
 
     public static void ClearForEnvironment(string environment, string? dir = null)
@@ -104,7 +107,6 @@ public static partial class MqttTransport
     static MqttClientOptions Options(Settings cfg, bool probe = false)
     {
         var e = cfg.Edge;
-        string env = e.TestMode ? "test" : "production";
         var b = new MqttClientOptionsBuilder().WithTcpServer(e.MqttHost,e.MqttPort)
             .WithClientId((e.IsManaged ? ManagedIdentity.LoadOrCreate() : cfg.CollectorId) + (e.TestMode ? "-test" : "-prod") + (probe ? "-probe-" + Guid.NewGuid().ToString("N")[..8] : ""))
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(30)).WithCleanSession();
@@ -114,14 +116,14 @@ public static partial class MqttTransport
             {
                 t.UseTls();
                 t.WithSslProtocols(SslProtocols.Tls12 | SslProtocols.Tls13);
-                if (!string.IsNullOrWhiteSpace(e.MqttCaFile))
+                if (!string.IsNullOrWhiteSpace(e.MqttCaFile) || !string.IsNullOrWhiteSpace(e.MqttTrustedRootSha256))
                 {
                     t.WithCertificateValidationHandler(ctx =>
-                        TlsTrustValidator.ValidateServerCertificate(ctx.Certificate, ctx.Chain, ctx.SslPolicyErrors, e.MqttCaFile));
+                        TlsTrustValidator.ValidateServerCertificate(ctx.Certificate, ctx.Chain, ctx.SslPolicyErrors, e.MqttCaFile, e.MqttTrustedRootSha256));
                 }
             });
         }
-        if (!string.IsNullOrEmpty(e.MqttUsername)) b.WithCredentials(e.MqttUsername, MqttSecrets.ReadForEnvironment(env));
+        if (!string.IsNullOrEmpty(e.MqttUsername)) b.WithCredentials(e.MqttUsername, MqttSecrets.ReadConfigurationPassword(e));
         if (!probe) b.WithWillTopic(Root(cfg)+"/status").WithWillPayload("offline")
             .WithWillRetain(true).WithWillQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce);
         return b.Build();

@@ -66,7 +66,7 @@ internal sealed class EdgeDialog : Form
         foreach(var d in Options.Devices)AddRow(d);
         var mqttPanel=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,AutoScroll=true};
         _mqtt.Checked=Options.MqttEnabled;_managed.Checked=Options.ManagedMqtt;_host.Text=Options.MqttHost;_port.Value=Math.Clamp(Options.MqttPort,1,65535);_tls.Checked=Options.MqttTls;_user.Text=Options.MqttUsername;_prefix.Text=Options.MqttPrefix;
-        _password.PlaceholderText=MqttSecrets.HasPasswordForEnvironment(Options.TestMode ? "test" : "production")?"已加密儲存":"首次升級請重新輸入密碼";
+        _password.PlaceholderText=MqttSecrets.HasConfigurationPassword(Options)?"已加密儲存":"首次升級請重新輸入密碼";
         var probe=Button("測試 Broker 連線",async (_,_)=>await ProbeAsync());
         var identity=Button("查看 / 複製安裝 UUID",(_,_)=>{try{string id=ManagedIdentity.LoadOrCreate(); Clipboard.SetText(id);MessageBox.Show(this,"安裝 UUID（已複製）:\n"+id+"\n請由 SODA 管理員核准及配置此設備的 MQTT 帳號與 ACL。","SODA 設備身分");}catch(Exception ex){MessageBox.Show(this,ex.Message,"無法取得安裝 UUID");}});
         mqttPanel.Controls.AddRange(new Control[]{_mqtt,_managed,identity,new Label{Text="Host",AutoSize=true},_host,new Label{Text="Port",AutoSize=true},_port,_tls,
@@ -116,7 +116,9 @@ internal sealed class EdgeDialog : Form
         _devices.EndEdit();
         var e=new EdgeOptions{TestMode=_test.Checked,PrimaryTcpEnabled=_primary.Checked,PrimaryRole=_primaryRole.Text,
             MqttEnabled=_mqtt.Checked,ManagedMqtt=_managed.Checked,MqttHost=_host.Text.Trim(),MqttPort=(int)_port.Value,MqttTls=_tls.Checked,MqttUsername=_user.Text.Trim(),MqttPrefix=_prefix.Text.Trim(),
-            SodaServerUrl=Options.SodaServerUrl,MqttCaFile=Options.MqttCaFile,MqttCaSha256Fingerprint=Options.MqttCaSha256Fingerprint};
+            SodaServerUrl=Options.SodaServerUrl,SodaHttpsCaFile=Options.SodaHttpsCaFile,SodaHttpsRootSha256=Options.SodaHttpsRootSha256,
+            MqttCaFile=Options.MqttCaFile,MqttTrustedRootSha256=Options.MqttTrustedRootSha256,MqttCaSha256Fingerprint=Options.MqttCaSha256Fingerprint,
+            MqttTestPasswordDpapi=Options.MqttTestPasswordDpapi,MqttProductionPasswordDpapi=Options.MqttProductionPasswordDpapi};
         foreach(DataGridViewRow row in _devices.Rows)
         {
             string Cell(int n)=>row.Cells[n].Value?.ToString()?.Trim()??"";
@@ -132,12 +134,11 @@ internal sealed class EdgeDialog : Form
         try
         {
             var e=ReadOptions();
-            string env = e.TestMode ? "test" : "production";
             if(e.IsManaged && (Options.TestMode != e.TestMode || Options.MqttUsername != e.MqttUsername) && _password.Text.Length==0 )
                 throw new ArgumentException("切換環境或帳號時，請輸入對應設備密碼，避免沿用其他環境憑證");
             if(e.IsManaged && _clearPassword.Checked && _password.Text.Length==0)
                 throw new ArgumentException("SODA v3 必須保留設備密碼");
-            if(e.IsManaged && !MqttSecrets.HasPasswordForEnvironment(env) && _password.Text.Length==0)
+            if(e.IsManaged && !MqttSecrets.HasConfigurationPassword(e) && _password.Text.Length==0)
                 throw new ArgumentException("請輸入設備專屬 MQTT 密碼");
             if(e.MqttEnabled&&!e.MqttTls&&MessageBox.Show(this,"未使用 TLS：帳密與條碼可能以明文傳輸。僅允許受管控的可信任網路。繼續？","MQTT 安全警告",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(!e.TestMode&&Options.TestMode&&MessageBox.Show(this,"切換正式模式：新收碼將進入正式資料庫與已設定的傳輸端點。請確認環境與設備。","正式模式確認",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;

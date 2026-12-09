@@ -19,10 +19,16 @@ public static class SodaEnrollmentSelfTest
 
     public static void Run()
     {
+        TestCustomCaTlsValidation();
+        Console.WriteLine("SODA CUSTOM CA SELFTEST PASS");
+        if (!OperatingSystem.IsWindows())
+        {
+            Console.WriteLine("SODA DPAPI and local enrollment persistence: NOT RUN (Windows required)");
+            return;
+        }
         TestEnvironmentIsolatedDpapiSecrets();
         TestEnrollmentClientPreservesIdentityAndOutbox().GetAwaiter().GetResult();
-        TestCustomCaTlsValidation();
-        Console.WriteLine("SODA ENROLLMENT SELFTEST PASS: env-isolated DPAPI, enrollment client, outbox preservation, custom CA TLS");
+        Console.WriteLine("SODA ENROLLMENT SELFTEST PASS: env-isolated DPAPI, atomic settings, enrollment client and outbox preservation");
     }
 
     static void TestEnvironmentIsolatedDpapiSecrets()
@@ -40,9 +46,35 @@ public static class SodaEnrollmentSelfTest
             Require(MqttSecrets.ReadForEnvironment("test", dir) == "test-secret-123456", "Test DPAPI secret mismatch");
             Require(MqttSecrets.ReadForEnvironment("production", dir) == "prod-secret-987654", "Prod DPAPI secret mismatch");
 
-            Require(!MqttSecrets.CommitForEnvironment("test", "new-secret", false, () => false, dir), "Failed config save must not commit");
-            Require(MqttSecrets.ReadForEnvironment("test", dir) == "test-secret-123456", "Old secret must be restored after failed config save");
-            Require(MqttSecrets.ReadForEnvironment("production", dir) == "prod-secret-987654", "Other environment unchanged");
+            var settings = new EdgeOptions { TestMode = false, MqttHost = "old.example" };
+            MqttSecrets.SetConfigurationPassword(settings, "embedded-production-only");
+            settings.TestMode = true;
+            MqttSecrets.SetConfigurationPassword(settings, "embedded-test-before");
+            string config = Path.Combine(dir, "config.json");
+            AtomicConfigFile.Write(config, JsonSerializer.SerializeToUtf8Bytes(settings));
+
+            settings.MqttHost = "new.example";
+            MqttSecrets.SetConfigurationPassword(settings, "embedded-test-after");
+            byte[] candidate = JsonSerializer.SerializeToUtf8Bytes(settings);
+            Require(!Encoding.UTF8.GetString(candidate).Contains("embedded-test-after"), "Plaintext must not appear in settings");
+            bool interrupted = false;
+            try { AtomicConfigFile.Write(config, candidate, () => throw new IOException("Injected before rename")); }
+            catch (IOException) { interrupted = true; }
+            Require(interrupted, "Expected simulated interrupted write");
+
+            EdgeOptions ReadSettings() => JsonSerializer.Deserialize<EdgeOptions>(File.ReadAllBytes(config))!;
+            var recovered = ReadSettings();
+            Require(recovered.MqttHost == "old.example" && MqttSecrets.ReadConfigurationPassword(recovered, dir) == "embedded-test-before",
+                "Interrupted write must retain both previous settings and credential");
+            AtomicConfigFile.Write(config, candidate);
+            recovered = ReadSettings();
+            Require(recovered.MqttHost == "new.example" && MqttSecrets.ReadConfigurationPassword(recovered, dir) == "embedded-test-after",
+                "Completed write must load both new settings and credential");
+            MqttSecrets.SetConfigurationPassword(recovered, null, clear: true);
+            Require(MqttSecrets.ReadConfigurationPassword(recovered, dir) == "", "An explicit clear must not revive a scoped legacy password");
+            recovered.TestMode = false;
+            Require(MqttSecrets.ReadConfigurationPassword(recovered, dir) == "embedded-production-only",
+                "Test changes must preserve the production credential");
             // Clearing test secret must NOT affect production secret!
             MqttSecrets.ClearForEnvironment("test", dir);
             Require(MqttSecrets.ReadForEnvironment("test", dir) == "", "Test secret was not cleared");
@@ -93,9 +125,9 @@ public static class SodaEnrollmentSelfTest
             try { SodaEnrollmentClient.ValidateProfile(enrolled, id); } catch (InvalidDataException) { rejectedEnv = true; }
             Require(rejectedEnv, "Enrollment must reject unknown environment");
             enrolled.Environment = "test";
-            var edge = SodaEnrollmentClient.ApplyEnrollment(new EdgeOptions(), "https://192.168.16.16", enrolled, dir);
+            var edge = SodaEnrollmentClient.ApplyEnrollment(new EdgeOptions(), "https://192.168.16.16", enrolled);
             Require(edge.IsManaged && edge.TestMode && edge.MqttHost == "192.168.16.21" && edge.MqttPort == 8883, "Applied EdgeOptions mismatch");
-            Require(MqttSecrets.ReadForEnvironment("test", dir) == enrolled.MqttPassword, "Enrolled password not stored in test DPAPI");
+            Require(MqttSecrets.ReadConfigurationPassword(edge, dir) == enrolled.MqttPassword, "Enrolled password not stored in test DPAPI");
 
             // Serialized config JSON must NEVER contain the password
             string configJson = JsonSerializer.Serialize(edge);
@@ -152,6 +184,14 @@ public static class SodaEnrollmentSelfTest
             File.WriteAllText(caPath, rootCert.ExportCertificatePem());
             string rogueCaPath = Path.Combine(dir, "rogue.pem");
             File.WriteAllText(rogueCaPath, otherRoot.ExportCertificatePem());
+
+            string fingerprint = TlsTrustValidator.CheckApprovedRoot(caPath, rootCert.GetCertHashString(HashAlgorithmName.SHA256));
+            Require(TlsTrustValidator.ValidateServerCertificate(leafCert, null, System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors, caPath, fingerprint),
+                "Approved custom root and server chain must pass");
+            Require(!TlsTrustValidator.ValidateServerCertificate(leafCert, null, System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors, caPath, new string('0', 64)),
+                "Custom root with a different approved fingerprint must fail");
+            Require(!TlsTrustValidator.ValidateServerCertificate(leafCert, null, System.Net.Security.SslPolicyErrors.None, null, fingerprint),
+                "A configured root pin must not fall back to Windows trust");
 
             // Valid chain + trusted custom CA passes
             Require(TlsTrustValidator.ValidateServerCertificate(leafCert, null, System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors, caPath),

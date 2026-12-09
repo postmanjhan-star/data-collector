@@ -73,13 +73,13 @@ internal sealed partial class MainForm
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 882, ColumnCount = 2, RowCount = 3
+            Dock = DockStyle.Top, Height = 922, ColumnCount = 2, RowCount = 3
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 750));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 774));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
 
         var settings = SettingsCard("伺服器連線設定", "SODA v3 / HTTPS / 舊版 MQTT Shadow");
         settings.Margin = new Padding(0, 0, 12, 7);
@@ -101,8 +101,8 @@ internal sealed partial class MainForm
         _showSecret.Name = "ShowSecret";
         _showSecret.AutoSize = false;
         _showSecret.TextAlign = ContentAlignment.MiddleLeft;
-        AddModernField(controls, "帳密儲存狀態", _serverKeyState);
-        AddModernField(controls, "密碼顯示", _showSecret);
+        AddModernField(controls, "帳密儲存狀態", _serverKeyState, rowHeight: 68);
+        AddModernField(controls, "密碼顯示", _showSecret, rowHeight: 68);
         _showSecret.CheckedChanged += (_, _) => _serverKey.UseSystemPasswordChar = !_showSecret.Checked;
         _transportChoice.SelectedIndexChanged += (_, _) => TransportChoiceChanged();
         _serverUrl.TextChanged += (_, _) => RefreshTransportHint();

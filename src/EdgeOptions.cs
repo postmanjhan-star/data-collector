@@ -29,9 +29,15 @@ public sealed class EdgeOptions
     public int MqttPort { get; set; } = 8883;
     public bool MqttTls { get; set; } = true;
     public string MqttUsername { get; set; } = "";
+    // Null preserves the matching legacy scoped store; empty records an explicit clear.
+    public string? MqttTestPasswordDpapi { get; set; }
+    public string? MqttProductionPasswordDpapi { get; set; }
     public string MqttPrefix { get; set; } = "factory/collector";
     public string SodaServerUrl { get; set; } = "";
+    public string SodaHttpsCaFile { get; set; } = "";
+    public string SodaHttpsRootSha256 { get; set; } = "";
     public string MqttCaFile { get; set; } = "";
+    public string MqttTrustedRootSha256 { get; set; } = "";
     public string MqttCaSha256Fingerprint { get; set; } = "";
 
     public static bool IsLoopback(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||

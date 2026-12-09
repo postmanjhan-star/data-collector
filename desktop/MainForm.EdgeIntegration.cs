@@ -32,7 +32,7 @@ internal sealed partial class MainForm
             bool saved = false;
             try
             {
-                saved = MqttSecrets.CommitForEnvironment(_edge.TestMode ? "test" : "production", dialog.Result.MqttPassword, false, () => SaveSettings(false));
+                saved = SaveSettings(false);
             }
             finally { if (!saved) { _edge = previous; _syncEnabled.Checked = previousSync; } }
             if (!saved) { MessageBox.Show(this, "本機設定未儲存；舊密碼已保留。請由 SODA 重新簽發註冊碼。"); return; }
@@ -61,6 +61,8 @@ internal sealed partial class MainForm
     private void ShowEdgeSettings()
     {
         if (!CanConfigureEdge) return;
+        using var guard = new Mutex(false, "HF811Collector-Collector", out bool first);
+        if (!first) { MessageBox.Show(this, "另一個 Collector 正在運作，請先停止。"); return; }
         try
         {
             var draft = ReadForm();
@@ -74,7 +76,11 @@ internal sealed partial class MainForm
             _edge = dialog.Options;
             if (_edge.MqttEnabled || _edge.TestMode) _syncEnabled.Checked = false;
             bool saved = false;
-            try { saved = MqttSecrets.CommitForEnvironment(_edge.TestMode ? "test" : "production", dialog.PendingPassword, dialog.ClearPassword, () => SaveSettings(false)); }
+            try
+            {
+                MqttSecrets.SetConfigurationPassword(_edge, dialog.PendingPassword, dialog.ClearPassword);
+                saved = SaveSettings(false);
+            }
             finally { if (!saved) { _edge = previous; _syncEnabled.Checked = previousSync; } }
             if (!saved) return;
             MessageBox.Show(this, "已儲存設備設定與 MQTT 帳密。");

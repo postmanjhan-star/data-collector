@@ -1,5 +1,6 @@
 using System.Net.Security;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -14,11 +15,39 @@ namespace HF811Collector;
 /// </summary>
 public static class TlsTrustValidator
 {
+    /// <summary>Validate the root chosen by the operator against a SHA-256 from a trusted channel.</summary>
+    public static string CheckApprovedRoot(string path, string fingerprint)
+    {
+        string expected = fingerprint.Replace(":", "").Trim().ToUpperInvariant();
+        if (expected.Length != 64 || !expected.All(char.IsAsciiHexDigit))
+            throw new ArgumentException("請輸入由 IT 可信管道取得的完整 SHA-256 根憑證指紋。");
+
+        var roots = new X509Certificate2Collection();
+        try
+        {
+            roots.ImportFromPemFile(path);
+            if (roots.Count != 1 || !IsTrustedRoot(roots[0]) ||
+                !string.Equals(expected, roots[0].GetCertHashString(HashAlgorithmName.SHA256), StringComparison.Ordinal))
+                throw new InvalidDataException("根憑證檔必須只含一張有效根憑證，並符合已核准的 SHA-256 指紋。");
+            return expected;
+        }
+        finally
+        {
+            foreach (var root in roots) root.Dispose();
+        }
+    }
+
+    static bool IsTrustedRoot(X509Certificate2 root) =>
+        root.Extensions.OfType<X509BasicConstraintsExtension>().Any(extension => extension.CertificateAuthority) &&
+        root.SubjectName.RawData.AsSpan().SequenceEqual(root.IssuerName.RawData) &&
+        DateTime.UtcNow >= root.NotBefore.ToUniversalTime() && DateTime.UtcNow <= root.NotAfter.ToUniversalTime();
+
     public static bool ValidateServerCertificate(
         X509Certificate? certificate,
         X509Chain? chain,
         SslPolicyErrors sslPolicyErrors,
-        string? customCaFile)
+        string? customCaFile,
+        string? approvedRootSha256 = null)
     {
         if (certificate is null) return false;
         // Hostname / IP SAN mismatch MUST NEVER be ignored.
@@ -27,28 +56,44 @@ public static class TlsTrustValidator
 
         if (string.IsNullOrWhiteSpace(customCaFile))
         {
-            return sslPolicyErrors == SslPolicyErrors.None;
+            return string.IsNullOrWhiteSpace(approvedRootSha256) && sslPolicyErrors == SslPolicyErrors.None;
         }
         if (!File.Exists(customCaFile)) return false;
 
         using var serverCert = new X509Certificate2(certificate);
         var roots = new X509Certificate2Collection();
-        roots.ImportFromPemFile(customCaFile);
-        if (roots.Count == 0) return false;
-
-        using var customChain = new X509Chain();
-        customChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        customChain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        customChain.ChainPolicy.CustomTrustStore.AddRange(roots);
-        if (chain is not null)
+        try
         {
-            foreach (var elem in chain.ChainElements)
+            roots.ImportFromPemFile(customCaFile);
+            if (roots.Count == 0 || roots.Cast<X509Certificate2>().Any(root => !IsTrustedRoot(root)))
+                return false;
+            if (!string.IsNullOrWhiteSpace(approvedRootSha256) &&
+                (roots.Count != 1 || !string.Equals(approvedRootSha256, roots[0].GetCertHashString(HashAlgorithmName.SHA256), StringComparison.Ordinal)))
+                return false;
+
+            using var customChain = new X509Chain();
+            customChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            customChain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            customChain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+            customChain.ChainPolicy.CustomTrustStore.AddRange(roots);
+            if (chain is not null)
             {
-                if (!string.Equals(elem.Certificate.Thumbprint, serverCert.Thumbprint, StringComparison.OrdinalIgnoreCase))
-                    customChain.ChainPolicy.ExtraStore.Add(elem.Certificate);
+                foreach (var elem in chain.ChainElements)
+                {
+                    if (!string.Equals(elem.Certificate.Thumbprint, serverCert.Thumbprint, StringComparison.OrdinalIgnoreCase))
+                        customChain.ChainPolicy.ExtraStore.Add(elem.Certificate);
+                }
             }
+            return customChain.Build(serverCert);
         }
-        return customChain.Build(serverCert);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            return false;
+        }
+        finally
+        {
+            foreach (var root in roots) root.Dispose();
+        }
     }
 
     public static string ClassifySslFailure(X509Certificate? cert, X509Chain? chain, SslPolicyErrors errors)
@@ -120,17 +165,17 @@ public static class SodaEnrollmentClient
         return new Uri(full);
     }
 
-    public static HttpClient CreateHttpClient(string? customCaFile = null)
+    public static HttpClient CreateHttpClient(string? customCaFile = null, string? approvedRootSha256 = null)
     {
         var handler = new HttpClientHandler
         {
             AllowAutoRedirect = false,
             SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
         };
-        if (!string.IsNullOrWhiteSpace(customCaFile))
+        if (!string.IsNullOrWhiteSpace(customCaFile) || !string.IsNullOrWhiteSpace(approvedRootSha256))
         {
             handler.ServerCertificateCustomValidationCallback = (_, cert, chain, errors) =>
-                TlsTrustValidator.ValidateServerCertificate(cert, chain, errors, customCaFile);
+                TlsTrustValidator.ValidateServerCertificate(cert, chain, errors, customCaFile, approvedRootSha256);
         }
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
@@ -142,7 +187,8 @@ public static class SodaEnrollmentClient
         string? installationIdOverride = null,
         string? customCaFile = null,
         HttpClient? httpClientOverride = null,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        string? approvedRootSha256 = null)
     {
         string cleanCode = (enrollmentCode ?? "").Trim();
         if (cleanCode.Length < 12)
@@ -152,7 +198,7 @@ public static class SodaEnrollmentClient
 
         Uri endpoint = BuildEnrollEndpoint(sodaServerUrl);
         string installationId = installationIdOverride ?? ManagedIdentity.LoadOrCreate();
-        string agentVersion = typeof(SodaEnrollmentClient).Assembly.GetName().Version?.ToString() ?? "2.3.0";
+        string agentVersion = typeof(SodaEnrollmentClient).Assembly.GetName().Version?.ToString() ?? "2.3.1";
 
         var payload = JsonSerializer.Serialize(new
         {
@@ -162,7 +208,7 @@ public static class SodaEnrollmentClient
             agent_version = agentVersion,
         });
 
-        using HttpClient? ownedClient = httpClientOverride is null ? CreateHttpClient(customCaFile) : null;
+        using HttpClient? ownedClient = httpClientOverride is null ? CreateHttpClient(customCaFile, approvedRootSha256) : null;
         HttpClient client = httpClientOverride ?? ownedClient!;
 
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
@@ -206,14 +252,13 @@ public static class SodaEnrollmentClient
     }
 
     /// <summary>
-    /// Applies enrollment result into EdgeOptions and saves password strictly into environment-isolated DPAPI.
+    /// Builds an EdgeOptions snapshot containing only a Windows DPAPI-encrypted password.
     /// Does NOT touch existing SQLite outbox or installation-id.txt.
     /// </summary>
     public static EdgeOptions ApplyEnrollment(
         EdgeOptions? existing,
         string sodaServerUrl,
-        SodaEnrollmentResult enrolled,
-        string? secretBaseDir = null, bool persistSecret = true)
+        SodaEnrollmentResult enrolled)
     {
         var updated = existing is null
             ? new EdgeOptions()
@@ -233,8 +278,7 @@ public static class SodaEnrollmentClient
         if (!string.IsNullOrWhiteSpace(enrolled.CaSha256Fingerprint))
             updated.MqttCaSha256Fingerprint = enrolled.CaSha256Fingerprint.Trim();
 
-        // Save password ONLY into Windows DPAPI scoped by environment (never config.json).
-        if (persistSecret) MqttSecrets.SaveForEnvironment(isTest ? "test" : "production", enrolled.MqttPassword, secretBaseDir);
+        MqttSecrets.SetConfigurationPassword(updated, enrolled.MqttPassword);
         return updated;
     }
 

@@ -62,6 +62,13 @@ jobs:
           name: HF811Receiver-dotnet10
           path: dist/receiver/
           if-no-files-found: error
+      - name: Record installer source
+        shell: pwsh
+        run: |
+          @(
+            "Source commit: $env:GITHUB_SHA"
+            "CI run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          ) | Set-Content -LiteralPath dist/installer/SOURCE.txt -Encoding utf8
       - name: Upload x64 setup and SHA256 checksum
         uses: actions/upload-artifact@v4
         with:
@@ -69,6 +76,7 @@ jobs:
           path: |
             dist/installer/HF811Collector-win-x64-Setup.exe
             dist/installer/SHA256SUMS.txt
+            dist/installer/SOURCE.txt
           if-no-files-found: error
 
   receiver-container:

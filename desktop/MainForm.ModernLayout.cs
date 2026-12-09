@@ -409,10 +409,10 @@ internal sealed partial class MainForm
         return card;
     }
 
-    private static void AddModernField(TableLayoutPanel grid, string label, Control field)
+    private static void AddModernField(TableLayoutPanel grid, string label, Control field, int rowHeight = 56)
     {
         int index = grid.RowCount++;
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight));
         var caption = MLabel(label, 9.5f, false, InkModern);
         caption.Margin = Padding.Empty;
         grid.Controls.Add(caption, 0, index);

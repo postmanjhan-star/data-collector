@@ -33,7 +33,7 @@ public static class SodaDiagnostics
                 string healthUrl = baseUrl.EndsWith("/api", StringComparison.OrdinalIgnoreCase)
                     ? $"{baseUrl}/health"
                     : $"{baseUrl}/api/health";
-                using var http = SodaEnrollmentClient.CreateHttpClient(edge.MqttCaFile);
+                using var http = SodaEnrollmentClient.CreateHttpClient(edge.SodaHttpsCaFile, edge.SodaHttpsRootSha256);
                 using var resp = await http.GetAsync(healthUrl, token);
                 results.Add(new DiagnosticCheckItem(
                     "SODA HTTPS API",
@@ -85,7 +85,7 @@ public static class SodaDiagnostics
                 leaveInnerStreamOpen: false,
                 (sender, cert, chain, errors) =>
                 {
-                    bool ok = TlsTrustValidator.ValidateServerCertificate(cert, chain, errors, edge.MqttCaFile);
+                    bool ok = TlsTrustValidator.ValidateServerCertificate(cert, chain, errors, edge.MqttCaFile, edge.MqttTrustedRootSha256);
                     if (!ok) tlsReason = TlsTrustValidator.ClassifySslFailure(cert, chain, errors);
                     return ok;
                 });
@@ -112,7 +112,7 @@ public static class SodaDiagnostics
         }
 
         // 4 & 5. MQTT Authentication + Topic ACL Subscribe Verification
-        if (!MqttSecrets.HasPasswordForEnvironment(env))
+        if (!MqttSecrets.HasConfigurationPassword(edge))
         {
             results.Add(new DiagnosticCheckItem("MQTT Authentication", "FAIL", $"尚未儲存 {env} 環境的 DPAPI MQTT 密碼"));
             return results;
@@ -125,7 +125,7 @@ public static class SodaDiagnostics
             var optBuilder = new MqttClientOptionsBuilder()
                 .WithTcpServer(edge.MqttHost, edge.MqttPort)
                 .WithClientId(edge.MqttUsername + "-diag-" + Guid.NewGuid().ToString("N")[..6])
-                .WithCredentials(edge.MqttUsername, MqttSecrets.ReadForEnvironment(env))
+                .WithCredentials(edge.MqttUsername, MqttSecrets.ReadConfigurationPassword(edge))
                 .WithKeepAlivePeriod(TimeSpan.FromSeconds(20))
                 .WithCleanSession();
             if (edge.MqttTls)
@@ -134,10 +134,10 @@ public static class SodaDiagnostics
                 {
                     t.UseTls();
                     t.WithSslProtocols(SslProtocols.Tls12 | SslProtocols.Tls13);
-                    if (!string.IsNullOrWhiteSpace(edge.MqttCaFile))
+                    if (!string.IsNullOrWhiteSpace(edge.MqttCaFile) || !string.IsNullOrWhiteSpace(edge.MqttTrustedRootSha256))
                     {
                         t.WithCertificateValidationHandler(ctx =>
-                            TlsTrustValidator.ValidateServerCertificate(ctx.Certificate, ctx.Chain, ctx.SslPolicyErrors, edge.MqttCaFile));
+                            TlsTrustValidator.ValidateServerCertificate(ctx.Certificate, ctx.Chain, ctx.SslPolicyErrors, edge.MqttCaFile, edge.MqttTrustedRootSha256));
                     }
                 });
             }
