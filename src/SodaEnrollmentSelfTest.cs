@@ -31,12 +31,18 @@ public static class SodaEnrollmentSelfTest
         Directory.CreateDirectory(dir);
         try
         {
+            File.WriteAllBytes(Path.Combine(dir, "mqtt-password.dpapi"), new byte[] { 1, 2, 3 });
+            Require(!MqttSecrets.HasPasswordForEnvironment("test", dir) && !MqttSecrets.HasPasswordForEnvironment("production", dir), "Legacy credential must not cross environments");
+            Require(MqttSecrets.ReadForEnvironment("test", dir) == "" && MqttSecrets.ReadForEnvironment("production", dir) == "", "Legacy fallback forbidden");
             MqttSecrets.SaveForEnvironment("test", "test-secret-123456", dir);
             MqttSecrets.SaveForEnvironment("production", "prod-secret-987654", dir);
 
             Require(MqttSecrets.ReadForEnvironment("test", dir) == "test-secret-123456", "Test DPAPI secret mismatch");
             Require(MqttSecrets.ReadForEnvironment("production", dir) == "prod-secret-987654", "Prod DPAPI secret mismatch");
 
+            Require(!MqttSecrets.CommitForEnvironment("test", "new-secret", false, () => false, dir), "Failed config save must not commit");
+            Require(MqttSecrets.ReadForEnvironment("test", dir) == "test-secret-123456", "Old secret must be restored after failed config save");
+            Require(MqttSecrets.ReadForEnvironment("production", dir) == "prod-secret-987654", "Other environment unchanged");
             // Clearing test secret must NOT affect production secret!
             MqttSecrets.ClearForEnvironment("test", dir);
             Require(MqttSecrets.ReadForEnvironment("test", dir) == "", "Test secret was not cleared");
@@ -77,6 +83,16 @@ public static class SodaEnrollmentSelfTest
                 installationIdOverride: id,
                 httpClientOverride: http);
 
+            enrolled.MqttTls = false;
+            bool rejectedTls = false;
+            try { SodaEnrollmentClient.ValidateProfile(enrolled, id); } catch (InvalidDataException) { rejectedTls = true; }
+            Require(rejectedTls, "Enrollment must reject plaintext MQTT");
+            enrolled.MqttTls = true;
+            enrolled.Environment = "invalid";
+            bool rejectedEnv = false;
+            try { SodaEnrollmentClient.ValidateProfile(enrolled, id); } catch (InvalidDataException) { rejectedEnv = true; }
+            Require(rejectedEnv, "Enrollment must reject unknown environment");
+            enrolled.Environment = "test";
             var edge = SodaEnrollmentClient.ApplyEnrollment(new EdgeOptions(), "https://192.168.16.16", enrolled, dir);
             Require(edge.IsManaged && edge.TestMode && edge.MqttHost == "192.168.16.21" && edge.MqttPort == 8883, "Applied EdgeOptions mismatch");
             Require(MqttSecrets.ReadForEnvironment("test", dir) == enrolled.MqttPassword, "Enrolled password not stored in test DPAPI");
