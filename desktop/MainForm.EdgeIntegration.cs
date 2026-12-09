@@ -8,9 +8,43 @@ internal sealed partial class MainForm
     private Settings? _activeEdgeConfig;
     private RawKeyboardWindow? _rawKeyboard;
     private readonly Button _edgeSettingsButton = MButton("SODA v3 / USB 設定", BlueModern, true);
+    private readonly Button _sodaEnrollButton = MButton("SODA 設備註冊", BlueModern, false);
 
     private bool CanConfigureEdge => _collectorCts is null && _simulatorCts is null &&
         !_stopping && !_maintenanceBusy && !_receiverProbeBusy;
+
+    private void ShowSodaEnrollment()
+    {
+        if (!CanConfigureEdge) return;
+        try
+        {
+            var draft = ReadForm();
+            var cfg = draft.ToCore();
+            using var dialog = new SodaEnrollmentDialog(cfg);
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.EnrolledEdge is null) return;
+            var previous = _edge;
+            bool previousSync = _syncEnabled.Checked;
+            _edge = dialog.EnrolledEdge;
+            _syncEnabled.Checked = false;
+            if (!SaveSettings()) { _edge = previous; _syncEnabled.Checked = previousSync; }
+            UpdateButtons();
+            RefreshTransportHint();
+            AppendLog($"[SODA] 已透過 Enrollment Code 完成自動納管（{dialog.EnrolledEdge.MqttUsername} @ {dialog.EnrolledEdge.MqttHost}:{dialog.EnrolledEdge.MqttPort}）。");
+        }
+        catch (Exception ex) { ReportError("SODA 設備註冊失敗", ex); }
+    }
+
+    private void ShowConnectionDiagnostics()
+    {
+        try
+        {
+            var draft = ReadForm();
+            var cfg = draft.ToCore();
+            using var dialog = new ConnectionDiagnosticsDialog(cfg);
+            dialog.ShowDialog(this);
+        }
+        catch (Exception ex) { ReportError("無法啟動連線診斷精靈", ex); }
+    }
 
     private void ShowEdgeSettings()
     {

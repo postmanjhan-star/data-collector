@@ -115,7 +115,8 @@ internal sealed class EdgeDialog : Form
     {
         _devices.EndEdit();
         var e=new EdgeOptions{TestMode=_test.Checked,PrimaryTcpEnabled=_primary.Checked,PrimaryRole=_primaryRole.Text,
-            MqttEnabled=_mqtt.Checked,ManagedMqtt=_managed.Checked,MqttHost=_host.Text.Trim(),MqttPort=(int)_port.Value,MqttTls=_tls.Checked,MqttUsername=_user.Text.Trim(),MqttPrefix=_prefix.Text.Trim()};
+            MqttEnabled=_mqtt.Checked,ManagedMqtt=_managed.Checked,MqttHost=_host.Text.Trim(),MqttPort=(int)_port.Value,MqttTls=_tls.Checked,MqttUsername=_user.Text.Trim(),MqttPrefix=_prefix.Text.Trim(),
+            SodaServerUrl=Options.SodaServerUrl,MqttCaFile=Options.MqttCaFile,MqttCaSha256Fingerprint=Options.MqttCaSha256Fingerprint};
         foreach(DataGridViewRow row in _devices.Rows)
         {
             string Cell(int n)=>row.Cells[n].Value?.ToString()?.Trim()??"";
@@ -124,26 +125,27 @@ internal sealed class EdgeDialog : Form
         }
         e.Validate(_cfg);return e;
     }
-    void SavePassword()
+    void SavePassword(string env)
     {
-        if(_clearPassword.Checked)MqttSecrets.Clear();
-        if(_password.Text.Length>0)MqttSecrets.Save(_password.Text);
+        if(_clearPassword.Checked)MqttSecrets.ClearForEnvironment(env);
+        if(_password.Text.Length>0)MqttSecrets.SaveForEnvironment(env, _password.Text);
     }
     void Save()
     {
         try
         {
             var e=ReadOptions();
-            if(e.IsManaged && (Options.TestMode != e.TestMode || Options.MqttUsername != e.MqttUsername) && _password.Text.Length==0)
+            string env = e.TestMode ? "test" : "production";
+            if(e.IsManaged && (Options.TestMode != e.TestMode || Options.MqttUsername != e.MqttUsername) && _password.Text.Length==0 && !MqttSecrets.HasPasswordForEnvironment(env))
                 throw new ArgumentException("切換環境或帳號時，請輸入對應設備密碼，避免沿用其他環境憑證");
             if(e.IsManaged && _clearPassword.Checked && _password.Text.Length==0)
                 throw new ArgumentException("SODA v3 必須保留設備密碼");
-            if(e.IsManaged && !MqttSecrets.HasPassword && _password.Text.Length==0)
+            if(e.IsManaged && !MqttSecrets.HasPasswordForEnvironment(env) && _password.Text.Length==0)
                 throw new ArgumentException("請輸入設備專屬 MQTT 密碼");
             if(e.MqttEnabled&&!e.MqttTls&&MessageBox.Show(this,"未使用 TLS：帳密與條碼可能以明文傳輸。僅允許受管控的可信任網路。繼續？","MQTT 安全警告",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(!e.TestMode&&Options.TestMode&&MessageBox.Show(this,"切換正式模式：新收碼將進入正式資料庫與已設定的傳輸端點。請確認環境與設備。","正式模式確認",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(e.IsManaged!=Options.IsManaged && MessageBox.Show(this,"切換 SODA 管理模式會使用獨立的掃碼資料庫；舊資料保留且不會自動補傳。請先確認 SODA v3 接收端及設備核准。","傳輸模式確認",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
-            SavePassword();Options=e;DialogResult=DialogResult.OK;Close();
+            SavePassword(env);Options=e;DialogResult=DialogResult.OK;Close();
         }
         catch(Exception ex){MessageBox.Show(this,ex.Message,"設定無效");}
     }

@@ -1,3 +1,4 @@
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,27 +10,67 @@ namespace HF811Collector;
 
 public static class MqttSecrets
 {
-    static string FileName => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HF811Collector", "mqtt-password.dpapi");
-    public static bool HasPassword => File.Exists(FileName);
-    public static void Save(string value)
+    static string DefaultDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HF811Collector");
+    static string LegacyFileName(string? dir = null) => Path.Combine(dir ?? DefaultDir, "mqtt-password.dpapi");
+    static string EnvFileName(string environment, string? dir = null)
+    {
+        string normalized = string.Equals(environment, "production", StringComparison.OrdinalIgnoreCase) ? "production" : "test";
+        return Path.Combine(dir ?? DefaultDir, $"mqtt-password-{normalized}.dpapi");
+    }
+
+    public static bool HasPassword => File.Exists(LegacyFileName()) || File.Exists(EnvFileName("test")) || File.Exists(EnvFileName("production"));
+
+    public static bool HasPasswordForEnvironment(string environment, string? dir = null) =>
+        File.Exists(EnvFileName(environment, dir)) || File.Exists(LegacyFileName(dir));
+
+    public static void SaveForEnvironment(string environment, string value, string? dir = null)
+    {
+        string target = EnvFileName(environment, dir);
+        SaveToPath(target, value);
+    }
+
+    public static string ReadForEnvironment(string environment, string? dir = null)
+    {
+        string scoped = EnvFileName(environment, dir);
+        if (File.Exists(scoped)) return ReadFromPath(scoped);
+        // Backwards compatibility with Data Collector 2.2.0 single DPAPI file.
+        string legacy = LegacyFileName(dir);
+        return File.Exists(legacy) ? ReadFromPath(legacy) : "";
+    }
+
+    public static void ClearForEnvironment(string environment, string? dir = null)
+    {
+        string scoped = EnvFileName(environment, dir);
+        if (File.Exists(scoped)) File.Delete(scoped);
+    }
+
+    public static void Save(string value) => SaveToPath(LegacyFileName(), value);
+    public static string Read() => File.Exists(LegacyFileName()) ? ReadFromPath(LegacyFileName()) : "";
+    public static void Clear()
+    {
+        if (File.Exists(LegacyFileName())) File.Delete(LegacyFileName());
+        ClearForEnvironment("test");
+        ClearForEnvironment("production");
+    }
+
+    static void SaveToPath(string fileName, string value)
     {
         byte[] raw = Encoding.UTF8.GetBytes(value);
-        string tmp = FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string tmp = fileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FileName)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(fileName)!);
             File.WriteAllBytes(tmp, ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser));
-            File.Move(tmp, FileName, true);
+            File.Move(tmp, fileName, true);
         }
         finally { CryptographicOperations.ZeroMemory(raw); if (File.Exists(tmp)) File.Delete(tmp); }
     }
-    public static string Read()
+
+    static string ReadFromPath(string fileName)
     {
-        if (!HasPassword) return "";
-        var raw = ProtectedData.Unprotect(File.ReadAllBytes(FileName), null, DataProtectionScope.CurrentUser);
+        var raw = ProtectedData.Unprotect(File.ReadAllBytes(fileName), null, DataProtectionScope.CurrentUser);
         try { return Encoding.UTF8.GetString(raw); } finally { CryptographicOperations.ZeroMemory(raw); }
     }
-    public static void Clear() { if (File.Exists(FileName)) File.Delete(FileName); }
 }
 public static partial class MqttTransport
 {
@@ -37,11 +78,24 @@ public static partial class MqttTransport
     static MqttClientOptions Options(Settings cfg, bool probe = false)
     {
         var e = cfg.Edge;
+        string env = e.TestMode ? "test" : "production";
         var b = new MqttClientOptionsBuilder().WithTcpServer(e.MqttHost,e.MqttPort)
             .WithClientId((e.IsManaged ? ManagedIdentity.LoadOrCreate() : cfg.CollectorId) + (e.TestMode ? "-test" : "-prod") + (probe ? "-probe-" + Guid.NewGuid().ToString("N")[..8] : ""))
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(30)).WithCleanSession();
-        if (e.MqttTls) b.WithTlsOptions(t => t.UseTls());
-        if (!string.IsNullOrEmpty(e.MqttUsername)) b.WithCredentials(e.MqttUsername, MqttSecrets.Read());
+        if (e.MqttTls)
+        {
+            b.WithTlsOptions(t =>
+            {
+                t.UseTls();
+                t.WithSslProtocols(SslProtocols.Tls12 | SslProtocols.Tls13);
+                if (!string.IsNullOrWhiteSpace(e.MqttCaFile))
+                {
+                    t.WithCertificateValidationHandler(ctx =>
+                        TlsTrustValidator.ValidateServerCertificate(ctx.Certificate, ctx.Chain, ctx.SslPolicyErrors, e.MqttCaFile));
+                }
+            });
+        }
+        if (!string.IsNullOrEmpty(e.MqttUsername)) b.WithCredentials(e.MqttUsername, MqttSecrets.ReadForEnvironment(env));
         if (!probe) b.WithWillTopic(Root(cfg)+"/status").WithWillPayload("offline")
             .WithWillRetain(true).WithWillQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce);
         return b.Build();

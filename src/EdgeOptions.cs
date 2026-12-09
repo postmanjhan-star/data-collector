@@ -30,6 +30,9 @@ public sealed class EdgeOptions
     public bool MqttTls { get; set; } = true;
     public string MqttUsername { get; set; } = "";
     public string MqttPrefix { get; set; } = "factory/collector";
+    public string SodaServerUrl { get; set; } = "";
+    public string MqttCaFile { get; set; } = "";
+    public string MqttCaSha256Fingerprint { get; set; } = "";
 
     public static bool IsLoopback(string host) => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
         (IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip));
@@ -93,6 +96,8 @@ public sealed class EdgeOptions
             if (string.IsNullOrWhiteSpace(MqttHost) || MqttPort is < 1 or > 65535 ||
                 string.IsNullOrWhiteSpace(MqttPrefix) || MqttPrefix.Split('/').Any(s => s.Length == 0 || s.Any(c => c is '+' or '#' or '\0' || char.IsWhiteSpace(c))))
                 throw new ArgumentException("MQTT 主機、Port 或 Topic prefix 無效");
+            if (MqttTls && !string.IsNullOrWhiteSpace(MqttCaFile) && !File.Exists(MqttCaFile))
+                throw new ArgumentException("指定的內部 CA 憑證檔不存在");
         }
     }
     public string RoleOf(string deviceId, string primaryId) => deviceId == primaryId ? PrimaryRole :

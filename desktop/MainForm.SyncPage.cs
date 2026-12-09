@@ -86,7 +86,14 @@ internal sealed partial class MainForm
         var controls = SettingsGrid();
         _edgeSettingsButton.Name = "EdgeSettingsAction";
         _edgeSettingsButton.Click += (_, _) => ShowEdgeSettings();
-        AddModernField(controls, "SODA / USB", _edgeSettingsButton);
+        _sodaEnrollButton.Name = "SodaEnrollAction";
+        _sodaEnrollButton.Click += (_, _) => ShowSodaEnrollment();
+        var sodaActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+        _sodaEnrollButton.Width = 148;
+        _edgeSettingsButton.Width = 158;
+        sodaActions.Controls.Add(_sodaEnrollButton);
+        sodaActions.Controls.Add(_edgeSettingsButton);
+        AddModernField(controls, "SODA 自動註冊", sodaActions);
         AddModernField(controls, "舊版背景同步", _syncEnabled);
         AddModernField(controls, "傳輸方式", _transportChoice);
         AddModernField(controls, "Collector ID", _collectorId);
@@ -141,8 +148,13 @@ internal sealed partial class MainForm
         _syncNow.FlatAppearance.BorderSize = 0;
         _syncNow.Click += async (_, _) => await ManualSyncAsync();
         controlsRow.Controls.Add(_syncNow, 0, 0);
-        var health = MButton("測試伺服器連線", BlueModern, true);
-        health.Click += async (_, _) => await TestReceiverAsync();
+        var health = MButton("連線診斷精靈", BlueModern, true);
+        health.Click += async (_, _) =>
+        {
+            var draft = ReadForm();
+            if (draft.Edge is { MqttEnabled: true }) ShowConnectionDiagnostics();
+            else await TestReceiverAsync();
+        };
         health.Name = "ProbeServerAction";
         health.Dock = DockStyle.Left;
         health.Width = 200;
