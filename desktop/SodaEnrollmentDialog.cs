@@ -89,6 +89,8 @@ internal sealed class SodaEnrollmentDialog : Form
     async Task RunEnrollAsync()
     {
         _enrollBtn.Enabled = false;
+        _cancelBtn.Enabled = false;
+        ControlBox = false;
         _status.ForeColor = Color.FromArgb(40, 70, 100);
         _status.Text = "正在透過受信任 HTTPS 向 SODA 驗證 Enrollment Code 並自動配置 EMQX...";
         try
@@ -103,7 +105,7 @@ internal sealed class SodaEnrollmentDialog : Form
                 customCaFile: string.IsNullOrWhiteSpace(ca) ? null : ca,
                 token: cts.Token);
 
-            var updatedEdge = SodaEnrollmentClient.ApplyEnrollment(_cfg.EdgeConfiguration ?? _cfg.Edge, url, enrolled);
+            var updatedEdge = SodaEnrollmentClient.ApplyEnrollment(_cfg.EdgeConfiguration ?? _cfg.Edge, url, enrolled, persistSecret: false);
             if (!string.IsNullOrWhiteSpace(ca)) updatedEdge.MqttCaFile = ca;
             EnrolledEdge = updatedEdge;
             Result = enrolled;
@@ -115,7 +117,7 @@ internal sealed class SodaEnrollmentDialog : Form
                 $"環境：{enrolled.Environment}\n" +
                 $"Broker：{enrolled.MqttHost}:{enrolled.MqttPort} (TLS={enrolled.MqttTls})\n" +
                 $"MQTT Username：{enrolled.MqttUsername}\n" +
-                $"密碼已透過 Windows DPAPI 隔離儲存（不寫入 config.json）。\n\n" +
+                 $"按確定後將嘗試儲存設定與 DPAPI 密碼；儲存失敗請重新簽發註冊碼。\n\n" +
                 $"請點擊「啟動收集」並於 SODA 介面完成設備核准與站點綁定。",
                 "SODA 設備註冊完成",
                 MessageBoxButtons.OK,
@@ -131,7 +133,7 @@ internal sealed class SodaEnrollmentDialog : Form
         }
         finally
         {
-            if (!IsDisposed) _enrollBtn.Enabled = true;
+            if (!IsDisposed) { _enrollBtn.Enabled = true; _cancelBtn.Enabled = true; ControlBox = true; }
         }
     }
 }
