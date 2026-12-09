@@ -73,20 +73,23 @@ internal sealed partial class MainForm
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 826, ColumnCount = 2, RowCount = 3
+            Dock = DockStyle.Top, Height = 922, ColumnCount = 2, RowCount = 3
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 694));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 774));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
 
         var settings = SettingsCard("伺服器連線設定", "SODA v3 / HTTPS / 舊版 MQTT Shadow");
         settings.Margin = new Padding(0, 0, 12, 7);
         var controls = SettingsGrid();
         _edgeSettingsButton.Name = "EdgeSettingsAction";
         _edgeSettingsButton.Click += (_, _) => ShowEdgeSettings();
-        AddModernField(controls, "SODA / USB", _edgeSettingsButton);
+        _sodaEnrollButton.Name = "SodaEnrollAction";
+        _sodaEnrollButton.Click += (_, _) => ShowSodaEnrollment();
+        AddModernField(controls, "SODA 自動註冊", _sodaEnrollButton);
+        AddModernField(controls, "手動設定", _edgeSettingsButton);
         AddModernField(controls, "舊版背景同步", _syncEnabled);
         AddModernField(controls, "傳輸方式", _transportChoice);
         AddModernField(controls, "Collector ID", _collectorId);
@@ -98,8 +101,8 @@ internal sealed partial class MainForm
         _showSecret.Name = "ShowSecret";
         _showSecret.AutoSize = false;
         _showSecret.TextAlign = ContentAlignment.MiddleLeft;
-        AddModernField(controls, "帳密儲存狀態", _serverKeyState);
-        AddModernField(controls, "密碼顯示", _showSecret);
+        AddModernField(controls, "帳密儲存狀態", _serverKeyState, rowHeight: 68);
+        AddModernField(controls, "密碼顯示", _showSecret, rowHeight: 68);
         _showSecret.CheckedChanged += (_, _) => _serverKey.UseSystemPasswordChar = !_showSecret.Checked;
         _transportChoice.SelectedIndexChanged += (_, _) => TransportChoiceChanged();
         _serverUrl.TextChanged += (_, _) => RefreshTransportHint();
@@ -141,8 +144,13 @@ internal sealed partial class MainForm
         _syncNow.FlatAppearance.BorderSize = 0;
         _syncNow.Click += async (_, _) => await ManualSyncAsync();
         controlsRow.Controls.Add(_syncNow, 0, 0);
-        var health = MButton("測試伺服器連線", BlueModern, true);
-        health.Click += async (_, _) => await TestReceiverAsync();
+        var health = MButton("連線診斷精靈", BlueModern, true);
+        health.Click += async (_, _) =>
+        {
+            var draft = ReadForm();
+            if (draft.Edge is { MqttEnabled: true }) ShowConnectionDiagnostics();
+            else await TestReceiverAsync();
+        };
         health.Name = "ProbeServerAction";
         health.Dock = DockStyle.Left;
         health.Width = 200;

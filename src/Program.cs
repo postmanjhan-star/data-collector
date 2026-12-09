@@ -613,6 +613,7 @@ public static class SelfTest
             EdgeSelfTest.Run();
             ManagedProtocol.SelfTest();
             EdgeIntegrationSelfTest.Run();
+            SodaEnrollmentSelfTest.Run();
             Console.WriteLine("SELFTEST PASS: TCP framing, SQLite, duplicate marking and NOREAD.");
             return 0;
         }
