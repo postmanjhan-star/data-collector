@@ -35,6 +35,7 @@ public static class SyncSelfTest
             using (var store = new ScanStore(path, 2000, "NOREAD"))
             {
                 var initial = store.PendingBatch(20);
+                if (store.GetSyncState().OldestPendingUtc is null) throw new InvalidOperationException("Pending age missing");
                 if (initial.Count != 1 || !Guid.TryParse(initial[0].EventId, out _))
                     throw new InvalidOperationException("Legacy row was not backfilled with event_id");
                 oldId = initial[0].EventId;

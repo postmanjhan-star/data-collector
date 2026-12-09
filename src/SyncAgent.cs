@@ -17,6 +17,7 @@ public static class ServerSyncSettings
             collectorId.Any(c => !char.IsLetterOrDigit(c) && c is not ('-' or '_' or '.')))
             throw new ArgumentException("CollectorId must be 1..96 letters, digits, dashes, dots or underscores");
         if (!enabled && string.IsNullOrWhiteSpace(serverUrl)) return;
+        if (MqttBatchTransport.IsMqtt(serverUrl)) { MqttBatchTransport.Validate(serverUrl, collectorId); return; }
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var url) ||
             (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp) ||
             !string.IsNullOrEmpty(url.UserInfo) || !string.IsNullOrEmpty(url.Fragment) ||
@@ -91,9 +92,12 @@ public sealed class SyncAgent : IDisposable
     };
     private readonly SemaphoreSlim _mutex = new(1, 1);
     private int _failures;
+    private readonly MqttBatchTransport.Session? _mqtt;
+    public int MqttConnectionCount => _mqtt?.ConnectionCount ?? 0;
     public string? LastError { get; private set; }
     public DateTimeOffset? LastSuccessUtc { get; private set; }
     public DateTimeOffset? LastAttemptUtc { get; private set; }
+    public DateTimeOffset? NextAttemptUtc { get; private set; }
     public bool Enabled => _cfg.SyncEnabled;
 
     public SyncAgent(Settings cfg, ScanStore store)
@@ -102,6 +106,8 @@ public sealed class SyncAgent : IDisposable
         _store = store;
         ServerSyncSettings.Validate(cfg.SyncEnabled, cfg.CollectorId, cfg.ServerUrl,
             cfg.SyncIntervalSeconds, cfg.SyncBatchSize);
+        if (cfg.SyncEnabled && MqttBatchTransport.IsMqtt(cfg.ServerUrl))
+            _mqtt = new MqttBatchTransport.Session(cfg.ServerUrl, cfg.CollectorId);
     }
 
     public async Task RunAsync(CancellationToken token)
@@ -109,16 +115,19 @@ public sealed class SyncAgent : IDisposable
         if (!Enabled) { await Task.Delay(Timeout.Infinite, token); return; }
         while (!token.IsCancellationRequested)
         {
+            NextAttemptUtc = null;
             int acknowledged = await SyncOnceAsync(token);
             // After an outage, drain a full queued batch rapidly, but keep requests
             // sequential and bounded so the receiver is not flooded.
             if (_failures == 0 && acknowledged >= _cfg.SyncBatchSize)
             {
+                NextAttemptUtc = DateTimeOffset.UtcNow.AddMilliseconds(150);
                 await Task.Delay(TimeSpan.FromMilliseconds(150), token);
                 continue;
             }
             int multiplier = 1 << Math.Min(6, _failures);
             int seconds = Math.Min(300, _cfg.SyncIntervalSeconds * multiplier);
+            NextAttemptUtc = DateTimeOffset.UtcNow.AddSeconds(seconds);
             await Task.Delay(TimeSpan.FromSeconds(seconds), token);
         }
     }
@@ -136,15 +145,24 @@ public sealed class SyncAgent : IDisposable
             {
                 string key = SyncSecrets.Read();
                 if (key.Length < 16) throw new InvalidOperationException("Server API key is invalid");
-                using var request = new HttpRequestMessage(HttpMethod.Post, _cfg.ServerUrl);
-                request.Headers.Add("X-Collector-Key", key);
-                request.Content = JsonContent.Create(new UploadEnvelope(_cfg.CollectorId, batch));
-                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-                if (!response.IsSuccessStatusCode)
-                    throw new HttpRequestException($"Server returned HTTP {(int)response.StatusCode}; records remain pending");
-                await using var body = await response.Content.ReadAsStreamAsync(token);
-                var receipt = await JsonSerializer.DeserializeAsync<UploadReceipt>(body,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true }, token);
+                var envelope = new UploadEnvelope(_cfg.CollectorId, batch);
+                UploadReceipt? receipt;
+                if (MqttBatchTransport.IsMqtt(_cfg.ServerUrl))
+                {
+                    receipt = await _mqtt!.SendAsync(key, envelope, token);
+                }
+                else
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, _cfg.ServerUrl);
+                    request.Headers.Add("X-Collector-Key", key);
+                    request.Content = JsonContent.Create(envelope);
+                    using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+                    if (!response.IsSuccessStatusCode)
+                        throw new HttpRequestException($"Server returned HTTP {(int)response.StatusCode}; records remain pending");
+                    await using var body = await response.Content.ReadAsStreamAsync(token);
+                    receipt = await JsonSerializer.DeserializeAsync<UploadReceipt>(body,
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true }, token);
+                }
                 if (receipt is null) throw new InvalidDataException("Server returned empty receipt");
                 _store.AcceptReceipt(batch, receipt);
                 int accepted = receipt.AcknowledgedEventIds?.Count ?? 0;
@@ -170,6 +188,7 @@ public sealed class SyncAgent : IDisposable
 
     public void Dispose()
     {
+        _mqtt?.Dispose();
         _http.Dispose();
         _mutex.Dispose();
     }
