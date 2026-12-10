@@ -170,7 +170,7 @@ public static partial class MqttTransport
                     var devices = new List<object>();
                     if (cfg.ScannerProfiles.Count > 0)
                         foreach (var p in cfg.ScannerProfiles)
-                            devices.Add(new { device_id=p.DeviceId.Trim(), role="manual", kind=p.Transport });
+                            devices.Add(new { device_id=p.DeviceId.Trim(), role=p.Role, kind=p.Transport });
                     else if (cfg.Edge.PrimaryTcpEnabled)
                         devices.Add(new { device_id=cfg.DeviceId, role=cfg.Edge.PrimaryRole, kind="tcp-"+cfg.Mode });
                     foreach (var d in cfg.Edge.Devices)
@@ -198,7 +198,7 @@ public static partial class MqttTransport
                     foreach (var e in store.PendingMqttBatch(25))
                     {
                         string payload = JsonSerializer.Serialize(new { schema_version=1, collector_id=cfg.CollectorId,
-                            environment=cfg.Edge.TestMode ? "test" : "production", device_role=cfg.Edge.RoleOf(e.DeviceId,cfg.DeviceId), scan=e });
+                            environment=cfg.Edge.TestMode ? "test" : "production", device_role=cfg.ScannerProfiles.FirstOrDefault(p=>p.DeviceId.Trim()==e.DeviceId)?.Role ?? cfg.Edge.RoleOf(e.DeviceId,cfg.DeviceId), scan=e });
                         await PublishAsync(client, root+"/scan", payload, false, timeout.Token);
                         store.MarkMqttDelivered(e.EventId); // Broker PUBACK only; not MES confirmation.
                     }

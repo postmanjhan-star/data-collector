@@ -71,10 +71,11 @@ internal sealed class RawKeyboardWindow : NativeWindow, IDisposable
     readonly Dictionary<string,EdgeScannerProfile> _allowed;
     readonly Dictionary<IntPtr,(EdgeScannerProfile Profile,Buffer Buffer)> _buffers = new();
     readonly Action<EdgeScannerProfile,string> _scan;
-    public RawKeyboardWindow(IEnumerable<EdgeScannerProfile> profiles,Action<EdgeScannerProfile,string> scan)
+    readonly bool _pairing;
+    public RawKeyboardWindow(IEnumerable<EdgeScannerProfile> profiles,Action<EdgeScannerProfile,string> scan, bool pairing=false)
     {
         _allowed=profiles.Where(d=>d.Kind=="hid").ToDictionary(d=>d.Endpoint,StringComparer.OrdinalIgnoreCase);
-        _scan=scan;
+        _scan=scan; _pairing=pairing;
         CreateHandle(new CreateParams { Caption="Collector Raw Input", Parent=new IntPtr(-3) });
         if(!RegisterRawInputDevices(new[]{new Registration{Page=1,Usage=6,Flags=0x100|0x2000,Target=Handle}},1,(uint)Marshal.SizeOf<Registration>()))
         { DestroyHandle(); throw new System.ComponentModel.Win32Exception(); }
@@ -113,9 +114,13 @@ internal sealed class RawKeyboardWindow : NativeWindow, IDisposable
             long now=Environment.TickCount64;
             if(now-b.Last>2000){b.Text.Clear();b.Invalid=false;}
             b.Last=now;
-            if(k.VKey==(pair.Profile.Framing=="tab" ? 9 : 13))
+            if((_pairing && k.VKey is 9 or 13) || k.VKey==(pair.Profile.Framing=="tab" ? 9 : 13))
             {
-                if(!b.Invalid && b.Text.Length>0)_scan(pair.Profile,b.Text.ToString());
+                if(!b.Invalid && b.Text.Length>0)
+                {
+                    if(_pairing) pair.Profile.Framing=k.VKey==9?"tab":"enter";
+                    _scan(pair.Profile,b.Text.ToString());
+                }
                 b.Text.Clear();b.Invalid=false;return;
             }
             char? ch=TranslateUs(k.VKey,b.Shift);

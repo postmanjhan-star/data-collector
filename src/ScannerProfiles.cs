@@ -9,6 +9,7 @@ namespace HF811Collector;
 public sealed class ScannerProfile
 {
     public string DeviceId { get; set; } = "";
+    public string Role { get; set; } = "manual";
     public string Transport { get; set; } = "tcp-connect";
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 55256;
@@ -34,6 +35,7 @@ public sealed class ScannerProfile
         {
             if (s == null || string.IsNullOrWhiteSpace(s.DeviceId) || s.DeviceId.Length > 96 || !ids.Add(s.DeviceId.Trim()))
                 throw new ArgumentException("Each scanner needs a unique DeviceId (1..96 characters)");
+            if (s.Role is not ("manual" or "top" or "bottom")) throw new ArgumentException("Invalid scanner role: " + s.DeviceId);
             if (string.IsNullOrWhiteSpace(s.Host) || s.Framing is not ("lf" or "cr" or "crlf" or "idle") ||
                 s.IdleGapMs is < 1 or > 600000 || s.ReconnectMs is < 100 or > 600000)
                 throw new ArgumentException("Invalid scanner endpoint/framing/timeouts: " + s.DeviceId);

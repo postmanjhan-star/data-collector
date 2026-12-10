@@ -65,7 +65,7 @@ public static class ManagedProtocol
         var devices = new List<object>();
         if (cfg.ScannerProfiles.Count > 0)
             foreach (var p in cfg.ScannerProfiles)
-                devices.Add(new {device_id=p.DeviceId.Trim(), role="manual", kind=p.Transport, health="unknown"});
+                devices.Add(new {device_id=p.DeviceId.Trim(), role=p.Role, kind=p.Transport, health="unknown"});
         else if (cfg.Edge.PrimaryTcpEnabled) devices.Add(new {device_id=cfg.DeviceId, role=cfg.Edge.PrimaryRole, kind="tcp-"+cfg.Mode, health="unknown"});
         foreach (var d in cfg.Edge.Devices) devices.Add(new {device_id=d.DeviceId, role=d.Role, kind=d.Kind, health="unknown"});
         return JsonSerializer.Serialize(new { schema_version=3, installation_id=id, collector_id=cfg.CollectorId,
