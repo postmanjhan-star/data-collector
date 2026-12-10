@@ -23,6 +23,7 @@ internal static class Program
                 DeploymentProfile.SelfTest();
                 UnifiedDeviceModel.SelfTest();
                 ScannerPairingDialog.SelfTest();
+                HF811Collector.ScanStore.PairingAcceptanceSelfTest();
                 SetupWizardDialog.SelfTest();
                 MainForm.RunLayoutSelfTest();
                 using var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);

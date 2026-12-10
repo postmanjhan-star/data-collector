@@ -90,7 +90,7 @@ internal sealed class SetupWizardDialog : Form
         {
             var e=_draft.Edge!;
             Info($"環境：{(e.TestMode?"測試":"正式")}\nCollector ID：{_draft.CollectorId}\n設備：{UnifiedDeviceModel.Read(_draft).Count} 台\nBroker：{e.MqttHost}:{e.MqttPort}\n連線診斷：已通過",145);
-            Info("尚未驗證實際掃碼與 SODA Application ACK。啟動後先在測試環境實際掃碼，確認同步頁的最近 SODA ACK 與入庫筆數；正式環境不可送出模擬資料。",90);
+            Info("尚未驗證實際掃碼與 SODA Application ACK。測試環境若勾選啟動，會開啟實際掃碼驗收，確認指定新事件收到 ACK；正式環境不會執行此測試。",90);
             Add(_start,55);
         }
         _body.Controls.Add(page);

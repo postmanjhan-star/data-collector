@@ -40,6 +40,14 @@ internal sealed partial class MainForm
             if(wizard.ShowDialog(this)==DialogResult.OK&&wizard.Result is { } result&&CommitDeviceDraft(result))
                 start=wizard.StartAfterSave;
         }
-        if(start)StartCollector();
+        if(start)
+        {
+            StartCollector();
+            if(_store is { } store && _activeEdgeConfig is { UsesEdge:true } active && active.Edge.IsManaged && active.Edge.TestMode)
+            {
+                using var acceptance=new ScanAcceptanceDialog(store,_activeDeviceIds,()=>ReferenceEquals(_store,store)&&_collectorCts!=null&&!_stopping);
+                acceptance.ShowDialog(this);
+            }
+        }
     }
 }
