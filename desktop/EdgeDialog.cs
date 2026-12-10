@@ -182,8 +182,8 @@ internal sealed class EdgeDialog : Form
             if(!e.MqttTls&&MessageBox.Show(this,"測試會使用非加密 MQTT，確定？","安全警告",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             // Credential changes require explicit save first; avoid persisting secrets on a canceled dialog.
             if(_password.Text.Length>0||_clearPassword.Checked||Options.TestMode!=e.TestMode||Options.MqttUsername!=e.MqttUsername)throw new ArgumentException("請先儲存密碼設定，再重新開啟測試連線");
-            using var guard = new Mutex(false, "HF811Collector-Collector", out bool first);
-            if(!first)throw new InvalidOperationException("請先停止另一個 Collector，避免中斷運作中的 MQTT 連線");
+            // The caller (MainForm or setup wizard) holds the Collector guard for the entire modal session.
+            // Acquiring the same named mutex again here would incorrectly reject every probe.
             var previous=_cfg.Edge;_cfg.Edge=e;
             try{using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));await MqttTransport.ProbeAsync(_cfg,timeout.Token);}
             finally{_cfg.Edge=previous;}

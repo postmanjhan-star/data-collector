@@ -67,7 +67,7 @@ internal static class UnifiedDeviceModel
             return Read(temp);
         }
         var p=JsonSerializer.Deserialize<Profile>(json)??throw new InvalidDataException("範本空白");
-        if(version!=2||p.Devices is null||p.Devices.Count>48||p.Devices.Any(r=>r is null||r.Transport is not ("hid" or "serial" or "tcp-connect" or "tcp-listen")))throw new InvalidDataException("不支援的範本");
+        if(version!=2||p.Devices is null||p.Devices.Count>48||p.Devices.Any(r=>r is null||string.IsNullOrWhiteSpace(r.DeviceId)||r.Host is null||r.Transport is not ("hid" or "serial" or "tcp-connect" or "tcp-listen")))throw new InvalidDataException("不支援的範本");
         foreach(var r in p.Devices)if(r.Transport is "hid" or "serial")r.Host="";
         return p.Devices;
     }

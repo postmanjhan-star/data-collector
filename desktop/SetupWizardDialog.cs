@@ -10,6 +10,7 @@ internal sealed class SetupWizardDialog : Form
     int _step;
     bool _devicesDone,_verified,_busy;
     bool _registered;
+    string? _enrolledCollectorId;
     readonly ComboBox _environment=new(){DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
     readonly TextBox _collector=new(){Dock=DockStyle.Fill};
     readonly Label _heading=new(){Dock=DockStyle.Fill,Font=new Font("Microsoft JhengHei UI",14,FontStyle.Bold),TextAlign=ContentAlignment.MiddleLeft};
@@ -25,6 +26,7 @@ internal sealed class SetupWizardDialog : Form
     public SetupWizardDialog(CollectorOptions original)
     {
         _draft=UnifiedDeviceModel.Clone(original);
+        _enrolledCollectorId=original.Edge is {IsManaged:true}?original.CollectorId:null;
         Text="Data Collector 快速設定精靈";Font=new Font("Microsoft JhengHei UI",10);
         AutoScaleMode=AutoScaleMode.Dpi;StartPosition=FormStartPosition.CenterParent;Size=new Size(780,570);MinimumSize=new Size(620,430);
         BackColor=Color.FromArgb(237,242,243);
@@ -102,7 +104,7 @@ internal sealed class SetupWizardDialog : Form
         _registered=true;
         if(dialog.EnrolledEdge.TestMode!=TestMode)
         {MessageBox.Show(this,"註冊碼環境與第 1 步不符，未套用本機草稿；請核對後重新註冊。");return;}
-        _draft.Edge=dialog.EnrolledEdge;_draft.SyncEnabled=false;_verified=false;Render();
+        _draft.Edge=dialog.EnrolledEdge;_enrolledCollectorId=_draft.CollectorId;_draft.SyncEnabled=false;_verified=false;Render();
     }
     void Manual()
     {
@@ -128,6 +130,7 @@ internal sealed class SetupWizardDialog : Form
                 case 2:
                     if(_draft.Edge is not {IsManaged:true} edge||edge.TestMode!=TestMode||!MqttSecrets.HasConfigurationPassword(edge))
                         throw new ArgumentException("請完成所選環境的 SODA v3 設備註冊或手動設定。");
+                    if(_enrolledCollectorId!=null&&!string.Equals(_enrolledCollectorId,_draft.CollectorId,StringComparison.Ordinal))throw new ArgumentException("已納管 Collector ID 變更後須使用新的 SODA 註冊碼。");
                     _draft.Validate();break;
                 case 3:if(!_verified)throw new ArgumentException("請先完成並通過安全連線驗證。");break;
                 case 4:

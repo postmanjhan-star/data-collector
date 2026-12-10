@@ -77,6 +77,13 @@ internal sealed class ScannerPairingDialog : Form
         int y=bounds.Y+12,height=Math.Max(12,bounds.Height-24);
         for(int i=0;i<widths.Length;i++){int w=widths[i]*scale;if(i%2==0)g.FillRectangle(Brushes.Black,x,y,w,height);x+=w;}
     }
+    // A keyboard-wedge scanner also emits normal WinForms key events.
+    // The raw input receiver must process its Enter/Tab suffix without closing the dialog.
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        if((keyData&Keys.KeyCode) is Keys.Enter or Keys.Tab)return true;
+        return base.ProcessDialogKey(keyData);
+    }
     protected override void OnFormClosed(FormClosedEventArgs e){_timeout.Stop();_timeout.Dispose();_receiver?.Dispose();base.OnFormClosed(e);}
     public static void SelfTest()
     {

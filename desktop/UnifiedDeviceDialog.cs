@@ -39,7 +39,7 @@ internal sealed class UnifiedDeviceDialog : Form
         split.Panel1.Controls.Add(_grid);split.Panel2.Controls.Add(_detail);
         split.SizeChanged+=(_,_)=>{if(split.Width>=700&&split.SplitterDistance<260)split.SplitterDistance=split.Width*55/100;};
         foreach(var col in new[]{("設備代號",140),("類型",110),("角色",90),("端點 / 路徑",260),("Port / Baud",105),("尾碼",80)})
-            _grid.Columns.Add(new DataGridViewTextBoxColumn{HeaderText=col.Item1,Width=col.Item2,MinimumWidth=65});
+            _grid.Columns.Add(new DataGridViewTextBoxColumn{HeaderText=col.Item1,Width=col.Item2,MinimumWidth=65,SortMode=DataGridViewColumnSortMode.NotSortable});
         _grid.BackgroundColor=Color.White;_grid.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(237,242,243);
         _grid.SelectionChanged+=(_,_)=>SelectDetail();
         _detail.PropertyValueChanged+=(_,_)=>RefreshRows(SelectedIndex);
@@ -71,7 +71,7 @@ internal sealed class UnifiedDeviceDialog : Form
     }
     string NextId()
     {
-        for(int n=1;;n++){string id="scanner-"+n;if(!_rows.Any(r=>r.DeviceId.Equals(id,StringComparison.OrdinalIgnoreCase)))return id;}
+        for(int n=1;;n++){string id="scanner-"+n;if(!_rows.Any(r=>string.Equals(r.DeviceId,id,StringComparison.OrdinalIgnoreCase)))return id;}
     }
     void Add()
     {
@@ -97,8 +97,8 @@ internal sealed class UnifiedDeviceDialog : Form
     }
     void Bind(string kind,string endpoint,string? framing)
     {
-        int existing=_rows.FindIndex(r=>r.Transport==kind&&r.Host.Equals(endpoint,StringComparison.OrdinalIgnoreCase));
-        if(existing>=0){RefreshRows(existing);_note.Text="此設備已在清單中。";return;}
+        int existing=_rows.FindIndex(r=>r.Transport==kind&&string.Equals(r.Host,endpoint,StringComparison.OrdinalIgnoreCase));
+        if(existing>=0){if(framing!=null)_rows[existing].Framing=framing;RefreshRows(existing);_note.Text="此設備已在清單中。";return;}
         var r=Selected;
         if(r==null||r.Transport!=kind)
         {r=new ScannerProfile{DeviceId=NextId(),Transport=kind,BaudRate=9600,Framing=kind=="hid"?"enter":"lf"};_rows.Add(r);}
