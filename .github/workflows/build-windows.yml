@@ -2,7 +2,7 @@ name: Build HF811 Windows 10 x64 Installer
 on:
   workflow_dispatch:
   push:
-    branches: [main, feat/smt-mqtt-shadow, feature/dc-ux-001, integration/dc-2.2.0, integration/dc-2.3.0]
+    branches: [main, feat/smt-mqtt-shadow, feature/dc-ux-001, integration/dc-2.2.0, integration/dc-2.3.0, feature/dc-2.4.0-ux-profiles]
     paths: ['src/**', 'server/**', 'desktop/**', 'installer/**', 'build.ps1', 'tests/**', '.github/workflows/build-windows.yml']
 
 jobs:
