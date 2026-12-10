@@ -226,10 +226,10 @@ internal sealed partial class MainForm
     private Panel BuildSettings()
     {
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
-        var content = new TableLayoutPanel { Dock = DockStyle.Top, RowCount = 3, ColumnCount = 2, Height = 650 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Top, RowCount = 3, ColumnCount = 2, Height = 706 };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 550));
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 606));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
@@ -246,7 +246,10 @@ internal sealed partial class MainForm
         AddModernField(leftGrid, "TCP Port", _port);
         AddModernField(leftGrid, "設備代號", _device);
         _editScannerProfiles.Click += (_, _) => EditScannerProfiles();
-        AddModernField(leftGrid, "多掃描器 / 串列", _editScannerProfiles);
+        AddModernField(leftGrid, "進階 TCP / COM", _editScannerProfiles);
+        _edgeDevicesButton.Name = "EdgeDevicesAction";
+        _edgeDevicesButton.Click += (_, _) => ShowEdgeSettings(true);
+        AddModernField(leftGrid, "USB / 額外設備", _edgeDevicesButton);
         left.Controls.Add(leftGrid, 0, 1);
         content.Controls.Add(left, 0, 0);
 
@@ -280,7 +283,7 @@ internal sealed partial class MainForm
         _maintenanceButton.Width = 180;
         _maintenanceButton.Click += (_, _) => ShowDataMaintenance();
         content.Controls.Add(_maintenanceButton, 1, 1);
-        var note = MLabel("TCP / COM 使用進階掃描器清單；USB / SODA v3 設定請至「伺服器同步」。", 9, false, MutedModern);
+        var note = MLabel("掃描設備在此頁設定；SODA 註冊及 MQTT 連線請至「伺服器同步」。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
         content.Controls.Add(note, 0, 2);
         page.Controls.Add(content);

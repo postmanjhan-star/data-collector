@@ -577,6 +577,7 @@ internal sealed partial class MainForm : Form
         _syncNow.Enabled = started && !_stopping && _syncAgent?.Enabled == true && !_manualSyncBusy;
         SetConfigurationEditable(!started && !_stopping && _simulatorCts == null);
         _edgeSettingsButton.Enabled = CanConfigureEdge;
+        _edgeDevicesButton.Enabled = CanConfigureEdge;
         _sodaEnrollButton.Enabled = CanConfigureEdge;
         if (!started) { _activeDeviceIds = Array.Empty<string>(); _syncPending.Text = _syncSynced.Text = _syncRejected.Text = "—"; _syncLastSuccess.Text = "最近入庫回執：—"; _overviewSync.ForeColor = MutedModern; _overviewSync.Text = "尚未啟動"; _overviewSyncDetail.Text = "啟動後顯示 SQLite 與伺服器回執"; _syncStatusText.Text = "Collector 尚未啟動"; _syncErrorText.Text = ""; }
     }

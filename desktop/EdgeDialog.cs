@@ -9,11 +9,12 @@ internal sealed class EdgeDialog : Form
 {
     readonly Settings _cfg;
     readonly bool _active;
+    readonly bool _devicesOnly;
     readonly CheckBox _test = new() { Text="測試模式（HTTP 禁用、MQTT 使用 test Topic）",AutoSize=true };
     readonly CheckBox _primary = new() { Text="啟用主 TCP 設備（原設備設定頁）",AutoSize=true };
     readonly ComboBox _primaryRole = new() { DropDownStyle=ComboBoxStyle.DropDownList,Width=110 };
     readonly ListBox _found = new() { Dock=DockStyle.Fill,HorizontalScrollbar=true };
-    readonly DataGridView _devices = new() { Dock=DockStyle.Fill,AllowUserToAddRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,SelectionMode=DataGridViewSelectionMode.FullRowSelect };
+    readonly DataGridView _devices = new() { Dock=DockStyle.Fill,AllowUserToAddRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.None,ScrollBars=ScrollBars.Both,AllowUserToResizeColumns=true,SelectionMode=DataGridViewSelectionMode.FullRowSelect };
     readonly CheckBox _mqtt = new() { Text="啟用 MQTT",AutoSize=true };
     readonly CheckBox _managed = new() { Text="SODA 管理模式 v3（需 SODA ACK）",AutoSize=true };
     readonly TextBox _host = new() { Width=225 }, _user = new() { Width=160 }, _password = new() { Width=160,UseSystemPasswordChar=true }, _prefix = new() { Width=225 };
@@ -23,33 +24,35 @@ internal sealed class EdgeDialog : Form
     readonly System.Windows.Forms.Timer _refresh = new() { Interval=1500 };
     List<LocalScanner> _local = new();
     public EdgeOptions Options {get;private set;}
-    public EdgeDialog(Settings cfg,bool active)
+    public EdgeDialog(Settings cfg,bool active,bool devicesOnly=false)
     {
-        _cfg=cfg;_active=active; Options=JsonSerializer.Deserialize<EdgeOptions>(JsonSerializer.Serialize(cfg.Edge))!;
-        Text=active?"Edge 設定（收集中：唯讀）":"SODA / MQTT v3 與 USB 設定";
+        _cfg=cfg;_active=active;_devicesOnly=devicesOnly; Options=JsonSerializer.Deserialize<EdgeOptions>(JsonSerializer.Serialize(cfg.Edge))!;
+        Text=devicesOnly?"掃描設備管理":"SODA / MQTT 伺服器連線";
+        Font=new Font("Microsoft JhengHei UI",10); BackColor=Color.FromArgb(237,242,243);
         AutoScaleMode=AutoScaleMode.Dpi;
-        StartPosition=FormStartPosition.CenterParent;Size=new Size(1000,720);MinimumSize=new Size(850,610);
-        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(12)};
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent,35));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent,65));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,175));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
-        Controls.Add(root);
+        StartPosition=FormStartPosition.CenterParent;Size=new Size(960,660);MinimumSize=new Size(640,460);
+        var outer=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(12)};
+        outer.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        outer.RowStyles.Add(new RowStyle(SizeType.Absolute,54));
+        Controls.Add(outer);
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,BackColor=Color.White,Padding=new Padding(8)};
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent,36));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent,64));
         var flags=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true};
         _test.Checked=Options.TestMode; _primary.Checked=Options.PrimaryTcpEnabled;
         if(cfg.ScannerProfiles.Count>0){_primary.Checked=false;_primary.Enabled=false;_primary.Text="已使用進階 TCP / COM 清單";}
         _primaryRole.Items.AddRange(new object[]{"manual","top","bottom"});_primaryRole.SelectedItem=Options.PrimaryRole;
-        flags.Controls.AddRange(new Control[]{_test,_primary,new Label{Text="主設備角色",AutoSize=true},_primaryRole});root.Controls.Add(flags,0,0);
+        flags.Controls.AddRange(new Control[]{_primary,new Label{Text="主設備角色",AutoSize=true},_primaryRole});root.Controls.Add(flags,0,0);
         var foundPanel=new TableLayoutPanel{Dock=DockStyle.Fill,RowCount=2,ColumnCount=1};
-        foundPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,32));foundPanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        foundPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,66));foundPanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         var foundActions=new FlowLayoutPanel{Dock=DockStyle.Fill};
         var refresh=Button("重新偵測",(_,_)=>RefreshDevices());
         var add=Button("加入選取的 USB / COM",(_,_)=>AddSelected());
         foundActions.Controls.AddRange(new Control[]{refresh,add,new Label{Text="HID 為候選鍵盤介面；必須手動選取掃碼槍",AutoSize=true}});
         foundPanel.Controls.Add(foundActions,0,0);foundPanel.Controls.Add(_found,0,1);root.Controls.Add(foundPanel,0,1);
         var config=new TableLayoutPanel{Dock=DockStyle.Fill,RowCount=2,ColumnCount=1};
-        config.RowStyles.Add(new RowStyle(SizeType.Absolute,32));config.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        config.RowStyles.Add(new RowStyle(SizeType.Absolute,66));config.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         var configActions=new FlowLayoutPanel{Dock=DockStyle.Fill};
         var tcp=Button("加入 TCP 設備",(_,_)=>AddRow(new EdgeScannerProfile{Kind="tcp-connect",Endpoint="192.168.1.100",Port=55256,DeviceId="scanner-"+(_devices.Rows.Count+1),Role="top",Framing="lf"}));
         var remove=Button("移除選取",(_,_)=>{foreach(DataGridViewRow row in _devices.SelectedRows.Cast<DataGridViewRow>().ToArray())_devices.Rows.Remove(row);});
@@ -63,23 +66,46 @@ internal sealed class EdgeDialog : Form
         _devices.Columns.Add(new DataGridViewComboBoxColumn{HeaderText="角色",Items={"manual","top","bottom"},FillWeight=65});
         _devices.Columns.Add(new DataGridViewComboBoxColumn{HeaderText="尾碼",Items={"enter","tab","lf","cr","crlf","idle"},FillWeight=65});
         _devices.Columns.Add(new DataGridViewTextBoxColumn{HeaderText="偵測狀態",ReadOnly=true,FillWeight=90});
+        int[] widths={120,340,100,150,105,90,180};
+        for(int i=0;i<widths.Length;i++){_devices.Columns[i].MinimumWidth=70;_devices.Columns[i].Width=widths[i];}
+        _devices.RowTemplate.Height=30;
+        _devices.BackgroundColor=Color.White;
+        _devices.AlternatingRowsDefaultCellStyle.BackColor=Color.FromArgb(237,242,243);
         foreach(var d in Options.Devices)AddRow(d);
-        var mqttPanel=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,AutoScroll=true};
+        var mqttPanel=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,BackColor=Color.White,Padding=new Padding(12)};
+        mqttPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,155));
+        mqttPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        void Field(string label,Control field)
+        {
+            int row=mqttPanel.RowCount++;
+            mqttPanel.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
+            mqttPanel.Controls.Add(new Label{Text=label,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0,row);
+            field.Dock=DockStyle.Fill;field.Margin=new Padding(4,7,8,7);mqttPanel.Controls.Add(field,1,row);
+        }
         _mqtt.Checked=Options.MqttEnabled;_managed.Checked=Options.ManagedMqtt;_host.Text=Options.MqttHost;_port.Value=Math.Clamp(Options.MqttPort,1,65535);_tls.Checked=Options.MqttTls;_user.Text=Options.MqttUsername;_prefix.Text=Options.MqttPrefix;
         _password.PlaceholderText=MqttSecrets.HasConfigurationPassword(Options)?"已加密儲存":"首次升級請重新輸入密碼";
         var probe=Button("測試 Broker 連線",async (_,_)=>await ProbeAsync());
         var identity=Button("查看 / 複製安裝 UUID",(_,_)=>{try{string id=ManagedIdentity.LoadOrCreate(); Clipboard.SetText(id);MessageBox.Show(this,"安裝 UUID（已複製）:\n"+id+"\n請由 SODA 管理員核准及配置此設備的 MQTT 帳號與 ACL。","SODA 設備身分");}catch(Exception ex){MessageBox.Show(this,ex.Message,"無法取得安裝 UUID");}});
-        mqttPanel.Controls.AddRange(new Control[]{_mqtt,_managed,identity,new Label{Text="Host",AutoSize=true},_host,new Label{Text="Port",AutoSize=true},_port,_tls,
-            new Label{Text="帳號",AutoSize=true},_user,_password,_clearPassword,new Label{Text="Topic prefix",AutoSize=true},_prefix,probe});
-        root.Controls.Add(mqttPanel,0,3);
+        Field("部署環境",_test); Field("MQTT",_mqtt); Field("SODA v3",_managed);
+        Field("設備身分",identity); Field("Broker Host",_host); Field("Port",_port);
+        Field("加密傳輸",_tls); Field("設備帳號",_user); Field("設備密碼",_password);
+        Field("密碼管理",_clearPassword); Field("Topic prefix",_prefix); Field("連線測試",probe);
+        var serverScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.White};
+        serverScroll.Controls.Add(mqttPanel);
+        outer.Controls.Add(devicesOnly?root:serverScroll,0,0);
+        var hidden=new Panel{Visible=false};hidden.Controls.Add(devicesOnly?serverScroll:root);Controls.Add(hidden);
         var footer=new FlowLayoutPanel{Dock=DockStyle.Fill};
         var save=Button("儲存設定",(_,_)=>Save());
         var cancel=Button(active?"關閉":"取消",(_,_)=>Close());
-        footer.Controls.AddRange(new Control[]{save,cancel,_status});root.Controls.Add(footer,0,4);
+        var import=Button("匯入範本",(_,_)=>ImportProfile());
+        var export=Button("匯出範本",(_,_)=>ExportProfile());
+        footer.WrapContents=false;footer.AutoScroll=true;
+        footer.Controls.AddRange(new Control[]{save,cancel,import,export,_status});outer.Controls.Add(footer,0,1);
+        if(active)import.Enabled=false;
         if(active){flags.Enabled=false;add.Enabled=tcp.Enabled=remove.Enabled=save.Enabled=mqttPanel.Enabled=false;_devices.ReadOnly=true;}
-        _refresh.Tick+=(_,_)=>RefreshDevices();_refresh.Start();RefreshDevices();
+        _refresh.Tick+=(_,_)=>RefreshDevices();if(devicesOnly){_refresh.Start();RefreshDevices();}
     }
-    static Button Button(string text,EventHandler handler){var b=new Button{Text=text,AutoSize=true};b.Click+=handler;return b;}
+    static Button Button(string text,EventHandler handler){var b=new Button{Text=text,AutoSize=true,Height=34,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(16,103,109),ForeColor=Color.White,Padding=new Padding(5,0,5,0)};b.FlatAppearance.BorderSize=0;b.Click+=handler;return b;}
     void AddRow(EdgeScannerProfile d)=>_devices.Rows.Add(d.Kind,d.Endpoint,d.Port,d.DeviceId,d.Role,d.Framing,"尚未驗證");
     void AddSelected()
     {
@@ -87,6 +113,7 @@ internal sealed class EdgeDialog : Form
         var d=_local[_found.SelectedIndex];
         if(_cfg.ScannerProfiles.Count>0 && d.Kind!="hid"){MessageBox.Show(this,"COM 請使用原進階掃描器清單。");return;}
         if(_devices.Rows.Cast<DataGridViewRow>().Any(r=>string.Equals(r.Cells[1].Value?.ToString(),d.Endpoint,StringComparison.OrdinalIgnoreCase)))return;
+        if(_devices.SelectedRows.Count==1 && _devices.SelectedRows[0] is { } selected && selected.Cells[0].Value?.ToString()==d.Kind && string.IsNullOrWhiteSpace(selected.Cells[1].Value?.ToString())) { selected.Cells[1].Value=d.Endpoint; RefreshDevices(); return; }
         AddRow(new EdgeScannerProfile{Kind=d.Kind,Endpoint=d.Endpoint,Port=d.Kind=="serial"?9600:0,DeviceId="scanner-"+(_devices.Rows.Count+1),Framing=d.Kind=="hid"?"enter":"lf"});
         RefreshDevices();
     }
@@ -107,7 +134,7 @@ internal sealed class EdgeDialog : Form
                 string kind=row.Cells[0].Value?.ToString()??"",endpoint=row.Cells[1].Value?.ToString()??"";
                 row.Cells[6].Value=kind.StartsWith("tcp-")?"TCP 需連線驗證":_local.Any(d=>d.Kind==kind&&string.Equals(d.Endpoint,endpoint,StringComparison.OrdinalIgnoreCase))?"已偵測（候選）":"未偵測 / 離線";
             }
-            _status.Text=$"本機候選設備 {_local.Count} 個";
+            if(_devicesOnly)_status.Text=$"本機候選設備 {_local.Count} 個";
         }
         catch(Exception ex){_status.Text="設備偵測失敗："+ex.Message;}
     }
@@ -163,6 +190,46 @@ internal sealed class EdgeDialog : Form
             if(!IsDisposed)MessageBox.Show(this,"Broker 已接受連線；未發送掃描資料，尚未驗證 SODA 訂閱。");
         }
         catch(Exception ex){if(!IsDisposed)MessageBox.Show(this,"MQTT 測試失敗："+ex.GetType().Name+" · "+ex.Message);}
+    }
+    void ExportProfile()
+    {
+        try
+        {
+            var e=ReadOptions();
+            using var dialog=new SaveFileDialog{Filter="Collector profile (*.json)|*.json",FileName=_devicesOnly?"collector-devices.json":"collector-server.json",DefaultExt="json"};
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+            File.WriteAllText(dialog.FileName,DeploymentProfile.Serialize(e,_devicesOnly));
+            MessageBox.Show(this,"已匯出不含帳密及安裝 UUID 的部署範本。");
+        }
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"匯出失敗");}
+    }
+    void ImportProfile()
+    {
+        try
+        {
+            using var dialog=new OpenFileDialog{Filter="Collector profile (*.json)|*.json",CheckFileExists=true};
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+            if(new FileInfo(dialog.FileName).Length>256*1024)throw new InvalidDataException("範本過大");
+            var profile=DeploymentProfile.Parse(File.ReadAllText(dialog.FileName),_devicesOnly);
+            if(_devicesOnly)
+            {
+                if(_cfg.ScannerProfiles.Count>0&&profile.Devices.Any(d=>d.Kind!="hid"))throw new InvalidDataException("此機已有進階 TCP / COM 清單，請先確認其配置。");
+                if(MessageBox.Show(this,"以範本取代目前額外設備草稿？USB / COM 需重新配對；TCP 位址及設備代號須逐一確認。尚未儲存。","匯入設備",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                _devices.Rows.Clear();foreach(var d in profile.Devices)AddRow(d);
+                if(_primary.Enabled)_primary.Checked=profile.PrimaryTcpEnabled;
+                _primaryRole.SelectedItem=profile.PrimaryRole;RefreshDevices();
+                MessageBox.Show(this,"請選取空白端點的設備列，再選本機候選設備並按加入，即可重新配對。所有端點確認後才能儲存。");
+            }
+            else
+            {
+                if(profile.TestMode!=Options.TestMode || (!string.IsNullOrWhiteSpace(Options.MqttUsername)&&
+                    (!string.Equals(profile.Host,Options.MqttHost,StringComparison.OrdinalIgnoreCase)||profile.Port!=Options.MqttPort||profile.Tls!=Options.MqttTls)))
+                    throw new InvalidDataException("不同環境或已註冊端點不可透過範本覆蓋；請使用 SODA 設備註冊。");
+                if(MessageBox.Show(this,$"套用伺服器草稿：{profile.Host}:{profile.Port}，TLS={profile.Tls}？\n帳號、密碼、CA 及設備身分不會匯入。","匯入伺服器",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                _host.Text=profile.Host;_port.Value=profile.Port;_tls.Checked=profile.Tls;_prefix.Text=profile.Prefix;
+            }
+        }
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"匯入失敗");}
     }
     protected override void OnFormClosed(FormClosedEventArgs e){_refresh.Stop();_refresh.Dispose();base.OnFormClosed(e);}
 }

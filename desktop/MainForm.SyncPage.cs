@@ -7,6 +7,9 @@ namespace HF811Collector.Desktop;
 internal sealed partial class MainForm
 {
     private bool _manualSyncBusy;
+    private TableLayoutPanel? _syncSettingsGrid;
+    private readonly CheckBox _showLegacy = new() { Text = "顯示相容設定", AutoSize = true };
+    private readonly List<(int Row, float Height)> _legacyRows = new();
     private bool _receiverProbeBusy;
     private bool _applyingSyncSettings;
     private readonly ComboBox _transportChoice = Choice("HTTPS API", "舊版 MQTT TLS（測試）", "本機 MQTT（測試）", "本機 HTTP（測試）");
@@ -73,26 +76,29 @@ internal sealed partial class MainForm
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 922, ColumnCount = 2, RowCount = 3
+            Dock = DockStyle.Top, Height = 978, ColumnCount = 2, RowCount = 3
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 774));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 830));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
 
         var settings = SettingsCard("伺服器連線設定", "SODA v3 / HTTPS / 舊版 MQTT Shadow");
         settings.Margin = new Padding(0, 0, 12, 7);
         var controls = SettingsGrid();
+        _syncSettingsGrid = controls;
         _edgeSettingsButton.Name = "EdgeSettingsAction";
         _edgeSettingsButton.Click += (_, _) => ShowEdgeSettings();
         _sodaEnrollButton.Name = "SodaEnrollAction";
         _sodaEnrollButton.Click += (_, _) => ShowSodaEnrollment();
         AddModernField(controls, "SODA 自動註冊", _sodaEnrollButton);
         AddModernField(controls, "手動設定", _edgeSettingsButton);
+        AddModernField(controls, "Collector ID", _collectorId);
+        AddModernField(controls, "相容模式", _showLegacy);
+        int legacyStart = controls.RowCount;
         AddModernField(controls, "舊版背景同步", _syncEnabled);
         AddModernField(controls, "傳輸方式", _transportChoice);
-        AddModernField(controls, "Collector ID", _collectorId);
         AddModernField(controls, "接收端 URL", _serverUrl);
         AddModernField(controls, "API Key / MQTT 密碼", _serverKey);
         // Do not split a 49px field into two cramped rows. Each gets its own full-height field.
@@ -109,6 +115,8 @@ internal sealed partial class MainForm
         _collectorId.TextChanged += (_, _) => RefreshTransportHint();
         AddModernField(controls, "同步間隔（秒）", _syncInterval);
         AddModernField(controls, "每批最大筆數", _batchSize);
+        for(int i=legacyStart;i<controls.RowCount;i++)_legacyRows.Add((i,controls.RowStyles[i].Height));
+        _showLegacy.CheckedChanged += (_, _) => UpdateLegacyVisibility();
         settings.Controls.Add(controls, 0, 1);
         root.Controls.Add(settings, 0, 1);
 
@@ -176,6 +184,19 @@ internal sealed partial class MainForm
         return page;
     }
 
+    private void UpdateLegacyVisibility()
+    {
+        if (_syncSettingsGrid is not { } grid) return;
+        bool show = _showLegacy.Checked;
+        grid.SuspendLayout();
+        foreach(var entry in _legacyRows)
+        {
+            grid.RowStyles[entry.Row].Height=show?entry.Height:0;
+            foreach(Control c in grid.Controls)if(grid.GetRow(c)==entry.Row)c.Visible=show;
+        }
+        grid.ResumeLayout(true);
+    }
+
     private static Panel SyncCounter(string caption, Label value, Color ink)
     {
         var p = MCard();
@@ -211,6 +232,8 @@ internal sealed partial class MainForm
         _showSecret.Checked = false;
         _transportChoice.SelectedIndex = cfg.ServerUrl.StartsWith("mqtts://", StringComparison.OrdinalIgnoreCase) ? 1 : cfg.ServerUrl.StartsWith("mqtt://", StringComparison.OrdinalIgnoreCase) ? 2 : cfg.ServerUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? 3 : 0;
         _applyingSyncSettings = false;
+        _showLegacy.Checked = cfg.Edge is not { MqttEnabled: true } && cfg.SyncEnabled;
+        UpdateLegacyVisibility();
         RefreshTransportHint();
         RefreshSecretStatus();
     }

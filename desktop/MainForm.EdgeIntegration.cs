@@ -7,7 +7,8 @@ internal sealed partial class MainForm
     private EdgeOptions? _edge;
     private Settings? _activeEdgeConfig;
     private RawKeyboardWindow? _rawKeyboard;
-    private readonly Button _edgeSettingsButton = MButton("SODA v3 / USB 設定", BlueModern, true);
+    private readonly Button _edgeSettingsButton = MButton("MQTT 連線設定", BlueModern, true);
+    private readonly Button _edgeDevicesButton = MButton("USB / 額外設備管理", BlueModern, true);
     private readonly Button _sodaEnrollButton = MButton("SODA 設備註冊", BlueModern, false);
 
     private bool CanConfigureEdge => _collectorCts is null && _simulatorCts is null &&
@@ -58,7 +59,7 @@ internal sealed partial class MainForm
         catch (Exception ex) { ReportError("無法啟動連線診斷精靈", ex); }
     }
 
-    private void ShowEdgeSettings()
+    private void ShowEdgeSettings(bool devicesOnly = false)
     {
         if (!CanConfigureEdge) return;
         using var guard = new Mutex(false, "HF811Collector-Collector", out bool first);
@@ -69,7 +70,7 @@ internal sealed partial class MainForm
             var cfg = draft.ToCore();
             // The dialog configures Edge MQTT separately from legacy HTTP / Shadow sync.
             cfg.SyncEnabled = false;
-            using var dialog = new EdgeDialog(cfg, false);
+            using var dialog = new EdgeDialog(cfg, false, devicesOnly);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             var previous = _edge;
             bool previousSync = _syncEnabled.Checked;

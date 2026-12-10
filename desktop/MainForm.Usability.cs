@@ -117,6 +117,7 @@ internal sealed partial class MainForm
                 toolbar.Controls.OfType<Button>().Any(button => button.Text == "設備設定"))
                 throw new InvalidOperationException("Duplicate device settings action");
             form.SwitchPage(3);
+            if (form.Controls.Find("EdgeDevicesAction", true).Length != 1) throw new InvalidOperationException("Missing device entry");
             if (form.Controls.Find("EdgeSettingsAction", true).Length != 1) throw new InvalidOperationException("Missing SODA configuration entry");
             foreach (string action in new[] { "SaveSyncAction", "ProbeServerAction" })
             {
@@ -124,6 +125,7 @@ internal sealed partial class MainForm
                 if (!button.Visible || button.Parent is not TableLayoutPanel table || table.GetRow(button) != 0)
                     throw new InvalidOperationException("Sync action not in the top row: " + action);
             }
+            form._showLegacy.Checked = true;
             form._transportChoice.SelectedIndex = 2;
             if (form._serverUrl.Text != "mqtt://127.0.0.1:1883") throw new InvalidOperationException("MQTT preset failed");
             form._serverUrl.Text = "mqtts://broker.example:8883";
