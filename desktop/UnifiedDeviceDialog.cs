@@ -27,6 +27,7 @@ internal sealed class UnifiedDeviceDialog : Form
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoScroll=true};
         _kind.Items.AddRange(new object[]{"USB HID","TCP 主動連線","TCP 監聽","COM 序列埠"});_kind.SelectedIndex=0;
         actions.Controls.Add(_kind);AddButton(actions,"新增",Add);AddButton(actions,"移除",Remove);AddButton(actions,"掃碼自動配對",Pair);
+        AddButton(actions,"搜尋 TCP",DiscoverTcp);
         AddButton(actions,"匯入範本",Import);AddButton(actions,"匯出範本",Export);
         root.Controls.Add(actions,0,0);
         var find=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1};
@@ -104,6 +105,14 @@ internal sealed class UnifiedDeviceDialog : Form
         else if(!string.IsNullOrWhiteSpace(r.Host)&&MessageBox.Show(this,"取代選取設備的既有端點？","重新綁定",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         r.Host=endpoint;if(framing!=null)r.Framing=framing;
         RefreshRows(_rows.IndexOf(r));
+    }
+    void DiscoverTcp()
+    {
+        var r=Selected;
+        if(r is null||r.Transport!="tcp-connect"){MessageBox.Show(this,"請先選取 TCP 主動連線設備。");return;}
+        using var dialog=new DiscoveryDialog(r.Host,r.Port);
+        if(dialog.ShowDialog(this)==DialogResult.OK&&dialog.SelectedCandidate is { } candidate)
+        {r.Host=candidate.Ip;r.Port=candidate.Port;if(dialog.SelectedFraming!=null)r.Framing=dialog.SelectedFraming;RefreshRows(SelectedIndex);}
     }
     void Pair()
     {

@@ -236,30 +236,27 @@ internal sealed partial class MainForm
         var left = SettingsCard("連線與設備", "連線目標");
         left.Margin = new Padding(0, 0, 10, 8);
         var leftGrid = SettingsGrid();
-        AddModernField(leftGrid, "連線模式", _mode);
+        // Keep old controls as a hidden compatibility adapter for pre-v2.4 config and offline simulation.
+        var compat = new Panel { Visible=false };
         var discover = MButton("搜尋 TCP 候選裝置", BlueModern, true);
-        discover.Name = "DiscoverTcp";
-        discover.Click += (_, _) => ShowDiscovery();
-        AddModernField(leftGrid, "搜尋設備", discover);
+        discover.Name = "DiscoverTcp"; discover.Click += (_, _) => ShowDiscovery();
+        compat.Controls.AddRange(new Control[]{_mode,_host,_port,_device,_editScannerProfiles,discover,_framing,_reconnect,_idleGap});
         _mode.SelectedIndexChanged += (_, _) => RefreshDiscoveryAvailability();
-        AddModernField(leftGrid, "Scanner IP / Host", _host);
-        AddModernField(leftGrid, "TCP Port", _port);
-        AddModernField(leftGrid, "設備代號", _device);
-        _editScannerProfiles.Click += (_, _) => EditScannerProfiles();
-        AddModernField(leftGrid, "進階 TCP / COM", _editScannerProfiles);
+        page.Controls.Add(compat);
         _edgeDevicesButton.Name = "EdgeDevicesAction";
-        _edgeDevicesButton.Click += (_, _) => ShowEdgeSettings(true);
-        AddModernField(leftGrid, "USB / 額外設備", _edgeDevicesButton);
+        _edgeDevicesButton.Text = "管理全部掃描設備";
+        _edgeDevicesButton.Click += (_, _) => ShowUnifiedDevices();
+        AddModernField(leftGrid, "USB / TCP / COM", _edgeDevicesButton);
+        _setupWizardButton.Click += (_, _) => ShowSetupWizard();
+        AddModernField(leftGrid, "快速部署", _setupWizardButton);
+        AddModernField(leftGrid, "設備清單", _unifiedSummary, rowHeight:160);
         left.Controls.Add(leftGrid, 0, 1);
         content.Controls.Add(left, 0, 0);
 
         var right = SettingsCard("資料格式與儲存", "收集器參數");
         right.Margin = new Padding(10, 0, 0, 8);
         var rightGrid = SettingsGrid();
-        AddModernField(rightGrid, "資料分隔符", _framing);
-        AddModernField(rightGrid, "重連間隔 (ms)", _reconnect);
         AddModernField(rightGrid, "去重時間 (ms)", _dedup);
-        AddModernField(rightGrid, "Idle Gap (ms)", _idleGap);
         AddModernField(rightGrid, "NOREAD 值", _noRead);
         AddModernField(rightGrid, "本機 API Port", _apiPort);
         var pathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
@@ -345,9 +342,12 @@ internal sealed partial class MainForm
 
     private void UpdateConnectionLine()
     {
-        if (_scannerProfiles.Count > 0)
+        int deviceCount=_scannerProfiles.Count+(_edge?.Devices.Count??0);
+        if(_scannerProfiles.Count==0&&(_edge is null||_edge.PrimaryTcpEnabled))deviceCount++;
+        _unifiedSummary.Text=$"已設定 {deviceCount} 台設備\nUSB HID：{_edge?.Devices.Count(d=>d.Kind=="hid")??0}\nTCP / COM：{deviceCount-(_edge?.Devices.Count(d=>d.Kind=="hid")??0)}";
+        if (_scannerProfiles.Count > 0 || _edge?.Devices.Count > 0)
         {
-            _connectionLine.Text = $"{_scannerProfiles.Count} 台獨立掃描器";
+            _connectionLine.Text = $"{deviceCount} 台獨立掃描器";
             _networkNote.Text = "已設定多設備 · 實際連線狀態見概覽與設備監控";
             return;
         }

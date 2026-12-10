@@ -21,6 +21,9 @@ internal static class Program
                 settings.Validate();
                 DiscoverySelfTest.Run();
                 DeploymentProfile.SelfTest();
+                UnifiedDeviceModel.SelfTest();
+                ScannerPairingDialog.SelfTest();
+                SetupWizardDialog.SelfTest();
                 MainForm.RunLayoutSelfTest();
                 using var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 if (icon is null) throw new InvalidOperationException("Desktop icon not embedded");

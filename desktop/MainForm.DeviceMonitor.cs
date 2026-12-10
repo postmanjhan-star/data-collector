@@ -27,7 +27,7 @@ internal sealed partial class MainForm
                     "retrying" => "等待重連", "starting" => "啟動中", _ => "未啟動"
                 }, v.Total, v.Accepted, v.Duplicates, v.NoReads, v.LastScanUtc);
             else
-                foreach (var id in _scannerProfiles.Count > 0 ? _scannerProfiles.Select(s => s.DeviceId) : new[] { _device.Text })
+                foreach (var id in UnifiedDeviceModel.Read(ReadForm()).Select(s => s.DeviceId))
                     grid.Rows.Add(id, "未啟動", "—", "—", "—", "—", "—");
             if (selected != null)
                 foreach (DataGridViewRow row in grid.Rows)
