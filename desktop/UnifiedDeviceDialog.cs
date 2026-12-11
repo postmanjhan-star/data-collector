@@ -22,18 +22,18 @@ internal sealed class UnifiedDeviceDialog : Form
         BackColor=Color.FromArgb(237,242,243);AutoScaleMode=AutoScaleMode.Dpi;
         StartPosition=FormStartPosition.CenterParent;Size=new Size(1060,690);MinimumSize=new Size(720,480);
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=5};
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));
         root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoScroll=true};
-        _kind.Items.AddRange(new object[]{"USB HID","TCP 主動連線","TCP 監聽","COM 序列埠"});_kind.SelectedIndex=0;
+        _kind.Items.AddRange(new object[]{"USB HID","TCP 主動連線","TCP 監聽","COM 序列埠"});_kind.SelectedIndex=3;
         actions.Controls.Add(_kind);AddButton(actions,"新增",Add);AddButton(actions,"移除",Remove);AddButton(actions,"掃碼自動配對",Pair);
         AddButton(actions,"搜尋 TCP",DiscoverTcp);
         AddButton(actions,"匯入範本",Import);AddButton(actions,"匯出範本",Export);
         root.Controls.Add(actions,0,0);
         var find=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=1};
-        find.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));find.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,110));find.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,125));
+        find.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));find.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,132));find.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,176));
         find.Controls.Add(_candidate,0,0);
-        var refresh=Button("重新偵測",RefreshCandidates);var bind=Button("綁定選取設備",BindCandidate);
+        var refresh=CandidateButton("重新偵測",RefreshCandidates);var bind=CandidateButton("新增 / 綁定候選",BindCandidate);
         refresh.Dock=bind.Dock=DockStyle.Fill;find.Controls.Add(refresh,1,0);find.Controls.Add(bind,2,0);root.Controls.Add(find,0,1);
         var split=new SplitContainer{Dock=DockStyle.Fill,Orientation=Orientation.Vertical};
         split.Panel1.Controls.Add(_grid);split.Panel2.Controls.Add(_detail);
@@ -58,16 +58,22 @@ internal sealed class UnifiedDeviceDialog : Form
         var b=new Button{Text=text,AutoSize=true,Height=34,BackColor=Color.FromArgb(16,103,109),ForeColor=Color.White,FlatStyle=FlatStyle.Flat,Padding=new Padding(5,0,5,0)};
         b.FlatAppearance.BorderSize=0;b.Click+=(_,_)=>action();return b;
     }
+    // Native buttons avoid the AutoSize + Dock=Fill custom-painted caption issue.
+    static Button CandidateButton(string text,Action action)
+    {
+        var b=new Button{Text=text,AutoSize=false,UseVisualStyleBackColor=true,FlatStyle=FlatStyle.Standard,Margin=new Padding(4),TextAlign=ContentAlignment.MiddleCenter};
+        b.Click+=(_,_)=>action();return b;
+    }
     static void AddButton(FlowLayoutPanel panel,string text,Action click)=>panel.Controls.Add(Button(text,click));
     void SelectDetail()=>_detail.SelectedObject=Selected;
     void RefreshRows(int index)
     {
         _grid.Rows.Clear();
         foreach(var r in _rows)
-            _grid.Rows.Add(r.DeviceId,r.Transport,r.Role,r.Host,r.Transport=="hid"?"—":r.Transport=="serial"?r.BaudRate.ToString():r.Port.ToString(),r.Framing);
+            _grid.Rows.Add(r.DeviceId,r.Transport,r.Role switch {"top"=>"上掃 (top)","bottom"=>"下掃 (bottom)",_=>"手持 / 一般 (manual)"},r.Host,r.Transport=="hid"?"—":r.Transport=="serial"?r.BaudRate.ToString():r.Port.ToString(),r.Framing);
         if(index>=0&&_rows.Count>0){index=Math.Min(index,_rows.Count-1);_grid.CurrentCell=_grid.Rows[index].Cells[0];_grid.Rows[index].Selected=true;}
         SelectDetail();
-        _note.Text="選取一列後在右側編輯完整參數；HID/COM 可從本機候選綁定。TCP Listen 非本機回環需填 ExpectedPeerIp。";
+        _note.Text="選候選 → 新增 / 綁定候選；已綁定的設備不會被其他 COM 覆蓋。右側 Role 選 top（上掃）/ bottom（下掃）/ manual。";
     }
     string NextId()
     {
@@ -84,9 +90,11 @@ internal sealed class UnifiedDeviceDialog : Form
     {
         try
         {
+            string? previous=_candidate.SelectedIndex>=0&&_candidate.SelectedIndex<_local.Count?_local[_candidate.SelectedIndex].Endpoint:null;
             _local=LocalScannerDiscovery.Enumerate();_candidate.Items.Clear();
             foreach(var d in _local)_candidate.Items.Add(d.Kind.ToUpperInvariant()+" · "+d.Label+" · "+d.Endpoint);
-            if(_local.Count>0)_candidate.SelectedIndex=0;
+            if(_local.Count>0){int index=_local.FindIndex(d=>string.Equals(d.Endpoint,previous,StringComparison.OrdinalIgnoreCase));_candidate.SelectedIndex=Math.Max(0,index);}
+            else _note.Text="未偵測到本機 HID / COM 候選。";
         }
         catch(Exception ex){_note.Text="偵測失敗："+ex.Message;}
     }
@@ -97,14 +105,14 @@ internal sealed class UnifiedDeviceDialog : Form
     }
     void Bind(string kind,string endpoint,string? framing)
     {
-        int existing=_rows.FindIndex(r=>r.Transport==kind&&string.Equals(r.Host,endpoint,StringComparison.OrdinalIgnoreCase));
-        if(existing>=0){if(framing!=null)_rows[existing].Framing=framing;RefreshRows(existing);_note.Text="此設備已在清單中。";return;}
-        var r=Selected;
-        if(r==null||r.Transport!=kind)
-        {r=new ScannerProfile{DeviceId=NextId(),Transport=kind,BaudRate=9600,Framing=kind=="hid"?"enter":"lf"};_rows.Add(r);}
-        else if(!string.IsNullOrWhiteSpace(r.Host)&&MessageBox.Show(this,"取代選取設備的既有端點？","重新綁定",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
-        r.Host=endpoint;if(framing!=null)r.Framing=framing;
-        RefreshRows(_rows.IndexOf(r));
+        try
+        {
+            int count=_rows.Count;
+            int index=UnifiedDeviceModel.BindLocal(_rows,SelectedIndex,kind,endpoint,framing);
+            RefreshRows(index);
+            _note.Text=_rows.Count>count?"已新增獨立設備："+endpoint:"已選取或綁定設備："+endpoint;
+        }
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"綁定設備失敗");}
     }
     void DiscoverTcp()
     {

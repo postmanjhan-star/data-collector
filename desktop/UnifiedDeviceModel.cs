@@ -21,6 +21,23 @@ internal static class UnifiedDeviceModel
                     Framing=d.Framing,IdleGapMs=cfg.IdleGapMs,ReconnectMs=cfg.ReconnectMs});
         return list;
     }
+    // Existing endpoints are never replaced by candidate selection. Only an empty draft can be filled.
+    public static int BindLocal(List<ScannerProfile> rows,int selectedIndex,string kind,string endpoint,string? framing)
+    {
+        if(kind is not ("hid" or "serial")||string.IsNullOrWhiteSpace(endpoint))throw new ArgumentException("請選擇有效的 HID / COM 候選。");
+        endpoint=endpoint.Trim();
+        int existing=rows.FindIndex(r=>r.Transport==kind&&string.Equals(r.Host.Trim(),endpoint,StringComparison.OrdinalIgnoreCase));
+        if(existing>=0)return existing;
+        ScannerProfile? target=selectedIndex>=0&&selectedIndex<rows.Count?rows[selectedIndex]:null;
+        if(target is null||target.Transport!=kind||!string.IsNullOrWhiteSpace(target.Host))
+        {
+            int n=1;while(rows.Any(r=>string.Equals(r.DeviceId.Trim(),"scanner-"+n,StringComparison.OrdinalIgnoreCase)))n++;
+            target=new ScannerProfile{DeviceId="scanner-"+n,Transport=kind,BaudRate=9600,Framing=kind=="hid"?"enter":"lf"};
+            rows.Add(target);
+        }
+        target.Host=endpoint;if(framing!=null)target.Framing=framing;
+        return rows.IndexOf(target);
+    }
     public static CollectorOptions Apply(CollectorOptions original,IReadOnlyList<ScannerProfile> rows)
     {
         var cfg=Clone(original);
@@ -86,5 +103,16 @@ internal static class UnifiedDeviceModel
         var round=Apply(legacy,Read(legacy));
         if(round.Edge!=null||round.ScannerProfiles[0].TriggerOnHex!="AA"||round.ScannerProfiles[0].ExpectedPeerIp!="192.0.2.2")throw new InvalidOperationException("Advanced scanner options lost");
         try{Apply(cfg,new[]{rows[0],rows[0]});throw new InvalidOperationException("Duplicate devices accepted");}catch(ArgumentException){}
+        var dual=new List<ScannerProfile>();
+        int top=BindLocal(dual,-1,"serial","COM3",null);dual[top].Role="top";dual[top].BaudRate=19200;
+        int bottom=BindLocal(dual,top,"serial","COM4",null);dual[bottom].Role="bottom";
+        if(top==bottom||dual.Count!=2||dual[top].Host!="COM3"||dual[top].BaudRate!=19200||dual[bottom].Host!="COM4")throw new InvalidOperationException("COM candidate overwrote existing device");
+        if(BindLocal(dual,bottom,"serial","com3",null)!=top||dual.Count!=2)throw new InvalidOperationException("Duplicate COM candidate added");
+        var roundDual=Read(Apply(new CollectorOptions(),dual));
+        if(roundDual.Count!=2||roundDual[0].Role!="top"||roundDual[1].Role!="bottom"||roundDual[0].Host!="COM3"||roundDual[1].Host!="COM4"||roundDual[0].DeviceId==roundDual[1].DeviceId)throw new InvalidOperationException("Dual COM profiles failed round trip");
+        var empty=new List<ScannerProfile>{new(){DeviceId="prepared",Transport="serial",Host="",Role="top"}};
+        if(BindLocal(empty,0,"serial","COM3",null)!=0||empty.Count!=1||empty[0].DeviceId!="prepared"||empty[0].Role!="top")throw new InvalidOperationException("Empty draft binding failed");
+        var duplicate=Clone(dual);duplicate[1].Host=" com3 ";
+        try{Apply(new CollectorOptions(),duplicate);throw new InvalidOperationException("Duplicate COM accepted");}catch(ArgumentException){}
     }
 }
