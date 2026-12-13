@@ -1,0 +1,125 @@
+name: Publish verified Windows installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/windows]
+    paths: ['release/approved.json', '.github/workflows/publish-installer.yml']
+concurrency:
+  group: windows-stable-release
+  cancel-in-progress: false
+permissions:
+  actions: read
+  contents: read
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/release/windows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.gate.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source, receiver, upgrade and SODA outbox evidence
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, pathlib, re, subprocess
+          a = json.loads(pathlib.Path('release/approved.json').read_text())
+          def require(condition, text):
+              if not condition:
+                  raise SystemExit(text)
+          def api(endpoint):
+              return json.loads(subprocess.check_output(['gh', 'api', "repos/"+os.environ['GITHUB_REPOSITORY']+'/'+endpoint]))
+          require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',a['version']), 'Invalid version')
+          require(re.fullmatch('[0-9a-f]{64}',a['sha256']), 'Invalid digest')
+          require(0 < a['size'] <= 268435456, 'Invalid size')
+          for key, workflow, sha in (
+              ('build','build-windows',a['source']), ('receivers','receiver-compat',a['source']),
+              ('export','soda-wire',a['export_commit']), ('verify','soda-wire',a['verify_commit'])):
+              require(re.fullmatch('[0-9a-f]{40}',sha) and type(a[key]) is int, 'Invalid commit or run ID')
+              endpoint = 'actions/runs/'+str(a[key])
+              run = api(endpoint)
+              require(run['conclusion']=='success' and run['head_sha']==sha and run['event']=='push'
+                      and run['path']=='.github/workflows/'+workflow+'.yml'
+                      and run['head_repository']['full_name']==os.environ['GITHUB_REPOSITORY'], 'Invalid evidence '+key)
+              subprocess.run(['git','diff','--exit-code',sha,'HEAD','--','src','desktop','installer','build.ps1'],check=True)
+              jobs = api(endpoint+'/jobs')['jobs']
+              passed = [s['name'] for job in jobs if job['conclusion']=='success' for s in job['steps'] if s['conclusion']=='success']
+              if key == 'export':
+                  require('Verify both checksums and upgrade real 2.4.1 installations' in passed, 'Upgrade not exercised')
+              if key == 'verify':
+                  require('Match SODA worker receipts and reopen original outbox' in passed, 'Missing SODA ACK verification')
+                  require(subprocess.check_output(['git','show',sha+':tests/EdgeWire/source-run.txt'],text=True).strip()==str(a['export']), 'Wrong outbox')
+              print(key, sha, 'PASS')
+          for project in ('src/HF811Collector.csproj','desktop/HF811Collector.Desktop.csproj'):
+              require('<Version>'+a['version']+'</Version>' in pathlib.Path(project).read_text(), 'Wrong version')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as dest:
+              print('build='+str(a['build']), file=dest)
+          PY
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.validate.outputs.build }}
+          name: HF811Collector-win-x64-Setup
+          path: package
+      - name: Release only the tested bytes and then advance the desktop feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conf=release/approved.json
+          sha=$(jq -r .source "$conf")
+          version=$(jq -r .version "$conf")
+          tag="v$version"
+          asset=HF811Collector-win-x64-Setup.exe
+          hash=$(jq -r .sha256 "$conf")
+          size=$(jq -r .size "$conf")
+          echo "$hash  package/$asset" | sha256sum -c -
+          test "$(stat -c %s "package/$asset")" = "$size"
+          grep -Fxq "Source commit: $sha" <(tr -d '\r' < package/SOURCE.txt)
+          grep -Fiqx "SHA256 $hash  $asset" <(tr -d '\r' < package/SHA256SUMS.txt)
+          jq '{schema:1,version,sha256,size,source,build}' "$conf" > stable.json
+          base="repos/$GITHUB_REPOSITORY"
+          endpoint="$base/contents/updates/stable.json"
+          gh api "$base/git/trees/stable-updates?recursive=1" > tree.json
+          jq -e '.truncated == false' tree.json >/dev/null
+          prior=$(jq -r '.tree[] | select(.path=="updates/stable.json") | .sha' tree.json)
+          extra=()
+          if [ -n "$prior" ]; then
+            old=$(gh api "$endpoint?ref=stable-updates" --jq .content | base64 -d | jq -r .version)
+            test "$old" != "$version"
+            test "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -1)" = "$version"
+            extra=(-f "sha=$prior")
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$sha" --title "SMT Data Collector $version · Windows x64" \
+              --notes-file release/notes.md "package/$asset" package/SHA256SUMS.txt package/SOURCE.txt stable.json
+          fi
+          gh api "$base/releases?per_page=100" | jq -e --arg tag "$tag" '.[] | select(.tag_name==$tag)' > release.json
+          jq -e --arg sha "$sha" --arg file "$asset" --arg digest "sha256:$hash" --argjson bytes "$size" \
+            '.target_commitish==$sha and ([.assets[] | select(.name==$file and .size==$bytes and .digest==$digest)] | length==1)' release.json
+          gh release edit "$tag" --draft=false --latest
+          test "$(gh api "$base/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
+          gh release download "$tag" --pattern "$asset" --dir redownload
+          echo "$hash  redownload/$asset" | sha256sum -c -
+          gh api --method PUT "$endpoint" -f branch=stable-updates -f message="Promote verified $tag" \
+            -f "content=$(base64 -w0 stable.json)" "${extra[@]}" --jq .commit.sha
+          gh api "$endpoint?ref=stable-updates" --jq .content | base64 -d | cmp - stable.json
+          echo "Verified $tag $hash"

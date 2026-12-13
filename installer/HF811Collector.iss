@@ -1,7 +1,7 @@
 ; Windows 10 x64, dual install scope (current user or all users).
 ; All users requires UAC elevation. Data stays per logged-in Windows user.
 #define AppName "HF811 Collector"
-#define AppVersion "2.4.0"
+#define AppVersion "2.5.0"
 
 [Setup]
 AppId={{E28955B5-B36E-4F4B-B73D-5128A25D87C9}
@@ -18,7 +18,9 @@ UsePreviousAppDir=no
 MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-AppMutex=HF811Collector-Collector
+AppMutex=HF811Collector-Collector,HF811Collector-Desktop-GUI
+CloseApplications=no
+SetupMutex=HF811Collector-Setup
 OutputDir=..\dist\installer
 OutputBaseFilename=HF811Collector-win-x64-Setup
 Compression=lzma2
@@ -50,3 +52,35 @@ Name: "{autostartup}\HF811 Collector"; Filename: "{app}\HF811Collector.Desktop.e
 
 [Run]
 Filename: "{app}\HF811Collector.Desktop.exe"; Description: "開啟 HF811 Collector 設定主視窗"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\HF811Collector.Desktop.exe"; Flags: nowait runasoriginaluser; Check: ReopenCollector
+
+[Code]
+function OpenProcess(Access: LongWord; Inherit: Boolean; ID: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function InitializeSetup(): Boolean;
+var
+  Parent: THandle;
+  PID: Integer;
+begin
+  Result := True;
+  PID := StrToIntDef(ExpandConstant('{param:WAITFORCOLLECTOR|0}'), 0);
+  if PID > 0 then begin
+    { The GUI releases its mutex before launching Setup. Wait for its executable
+      to be unmapped as well. Never terminate a process or force a restart. }
+    Parent := OpenProcess($00100000, False, PID);
+    if Parent <> 0 then begin
+      Result := WaitForSingleObject(Parent, 30000) = 0;
+      CloseHandle(Parent);
+    end;
+  end;
+end;
+
+function ReopenCollector(): Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:REOPEN|0}') = '1');
+end;

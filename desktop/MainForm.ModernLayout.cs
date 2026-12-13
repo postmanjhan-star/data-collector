@@ -42,7 +42,7 @@ internal sealed partial class MainForm
             Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
             BackColor = BackColor, Padding = new Padding(18, 10, 18, 8)
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 108));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 49));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -86,7 +86,7 @@ internal sealed partial class MainForm
         foreach (float width in new[] { 28f, 17f, 27f, 28f })
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
         PrepareAction(_start, "▶  啟動收集", BlueModern);
-        PrepareAction(_stop, "■  停止", Color.FromArgb(110, 128, 152));
+        PrepareAction(_stop, "■  停止", Color.FromArgb(72, 91, 115));
         PrepareAction(_simulate, "模擬掃描", Color.White, InkModern);
         _start.Click += (_, _) => StartCollector();
         _stop.Click += async (_, _) => await StopCollectorAsync();
@@ -100,17 +100,28 @@ internal sealed partial class MainForm
         actions.Controls.Add(quickTest, 3, 0);
         root.Controls.Add(actions, 0, 1);
 
-        var nav = new FlowLayoutPanel
+        var nav = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false, Padding = new Padding(0, 3, 0, 2),
+            Name = "CollectorNav", Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1,
+            Padding = new Padding(0, 3, 0, 2),
             Margin = Padding.Empty, BackColor = BackColor
         };
         _overviewTab.Click += (_, _) => SwitchPage(0);
         _settingsTab.Click += (_, _) => SwitchPage(1);
         _logsTab.Click += (_, _) => SwitchPage(2);
         _syncTab.Click += (_, _) => SwitchPage(3);
-        nav.Controls.AddRange(new Control[] { _overviewTab, _settingsTab, _logsTab, _syncTab });
+        var updates = NavButton("軟體更新");
+        updates.Name = "UpdateCenterAction";
+        updates.FlatAppearance.BorderSize = 1;
+        updates.FlatAppearance.BorderColor = BlueModern;
+        updates.ForeColor = BlueModern;
+        updates.Click += (_, _) => ShowUpdateCenter();
+        foreach (Button button in new[] { _overviewTab, _settingsTab, _logsTab, _syncTab, updates })
+        {
+            nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
+            button.Dock = DockStyle.Fill;
+            nav.Controls.Add(button);
+        }
         root.Controls.Add(nav, 0, 2);
 
         _pageHost.Margin = new Padding(0, 6, 0, 4);
@@ -134,14 +145,14 @@ internal sealed partial class MainForm
     private Panel BuildOverview()
     {
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
-        var grid = new TableLayoutPanel { Dock = DockStyle.Top, Height = 620, ColumnCount = 1, RowCount = 3 };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Top, Height = 490, ColumnCount = 1, RowCount = 3 };
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 160));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 180));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 134));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.Controls.Add(grid);
         // Top-docked content can scroll vertically rather than compressing nested labels.
         int minimumOverviewHeight = grid.Height;
-        page.Resize += (_, _) => grid.Height = Math.Max(minimumOverviewHeight, page.ClientSize.Height);
+        page.Resize += (_, _) => grid.Height = Math.Max(LogicalToDeviceUnits(minimumOverviewHeight), page.ClientSize.Height);
 
         var connectionCard = MCard();
         connectionCard.Margin = new Padding(0, 0, 0, 12);
@@ -151,12 +162,20 @@ internal sealed partial class MainForm
         connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
         connection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        connection.Controls.Add(MLabel("掃描器端點", 10, true, InkModern), 0, 0);
+        var monitor = MLink("掃描設備與收碼統計  →");
+        monitor.Name = "DeviceMonitorAction";
+        monitor.Margin = Padding.Empty;
+        monitor.TextAlign = ContentAlignment.MiddleLeft;
+        monitor.Font = new Font("Microsoft JhengHei UI", 10, FontStyle.Bold);
+        monitor.Click += (_, _) => ShowDeviceMonitor();
+        connection.Controls.Add(monitor, 0, 0);
         connection.Controls.Add(MLabel("資料同步 / 伺服器回執", 10, true, InkModern), 1, 0);
         connection.Controls.Add(_overviewSync, 1, 1);
         _overviewSyncDetail.Name = "OverviewSyncDetail";
         connection.Controls.Add(_overviewSyncDetail, 1, 2);
-        _connectionLine.Font = new Font("Segoe UI", 15.5f, FontStyle.Bold);
+        _connectionLine.Font = new Font("Microsoft JhengHei UI", 13f, FontStyle.Bold);
+        _connectionLine.AutoEllipsis = _networkNote.AutoEllipsis = true;
+        _connectionLine.UseMnemonic = _networkNote.UseMnemonic = false;
         _connectionLine.TextAlign = ContentAlignment.MiddleLeft;
         connection.Controls.Add(_connectionLine, 0, 1);
         _networkNote.Name = "ScannerConnectionNote";
@@ -182,12 +201,12 @@ internal sealed partial class MainForm
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 63));
         var latest = MCard();
         latest.Margin = new Padding(0, 8, 10, 0);
-        var latestContent = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4 };
+        var latestContent = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
         latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         latestContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         latestContent.Controls.Add(MLabel("最新條碼", 12, true, InkModern), 0, 0);
+        _lastCode.UseMnemonic = false; // Display barcode ampersands literally.
         _lastCode.AutoSize = false;
         _lastCode.Dock = DockStyle.Fill;
         _lastCode.Font = new Font("Consolas", 13f, FontStyle.Bold);
@@ -195,9 +214,6 @@ internal sealed partial class MainForm
         _lastCode.TextAlign = ContentAlignment.MiddleLeft;
         latestContent.Controls.Add(_lastCode, 0, 1);
         latestContent.Controls.Add(MLabel("此為原始掃描紀錄，不代表完成過站或扣料。", 9.5f, false, MutedModern), 0, 2);
-        var folder = MLink("設備即時狀態與統計  →");
-        folder.Click += (_, _) => ShowDeviceMonitor();
-        latestContent.Controls.Add(folder, 0, 3);
         latest.Controls.Add(latestContent);
         bottom.Controls.Add(latest, 0, 0);
 
@@ -226,14 +242,14 @@ internal sealed partial class MainForm
     private Panel BuildSettings()
     {
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
-        var content = new TableLayoutPanel { Dock = DockStyle.Top, RowCount = 3, ColumnCount = 2, Height = 706 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Top, RowCount = 3, ColumnCount = 2, Height = 450 };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 606));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 350));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        var left = SettingsCard("連線與設備", "連線目標");
+        var left = SettingsCard("掃描設備", "角色  /  端點  /  設備代號");
         left.Margin = new Padding(0, 0, 10, 8);
         var leftGrid = SettingsGrid();
         // Keep old controls as a hidden compatibility adapter for pre-v2.4 config and offline simulation.
@@ -249,9 +265,12 @@ internal sealed partial class MainForm
         AddModernField(leftGrid, "USB / TCP / COM", _edgeDevicesButton);
         _setupWizardButton.Click += (_, _) => ShowSetupWizard();
         AddModernField(leftGrid, "快速部署", _setupWizardButton);
-        AddModernField(leftGrid, "設備清單", _unifiedSummary, rowHeight:160);
+        int summaryRow = leftGrid.RowCount++;
+        leftGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        leftGrid.Controls.Add(_unifiedSummary, 0, summaryRow);
+        leftGrid.SetColumnSpan(_unifiedSummary, 2);
         left.Controls.Add(leftGrid, 0, 1);
-        content.Controls.Add(left, 0, 0);
+        content.Controls.Add(left, 0, 1);
 
         var right = SettingsCard("資料格式與儲存", "收集器參數");
         right.Margin = new Padding(10, 0, 0, 8);
@@ -269,17 +288,18 @@ internal sealed partial class MainForm
         pathRow.Controls.Add(browse, 1, 0);
         AddModernField(rightGrid, "SQLite 路徑", pathRow);
         right.Controls.Add(rightGrid, 0, 1);
-        content.Controls.Add(right, 1, 0);
+        content.Controls.Add(right, 1, 1);
 
         var save = MButton("儲存設定", BlueModern);
         save.Width = 155;
         save.Dock = DockStyle.Left;
         save.Click += (_, _) => SaveSettings();
-        content.Controls.Add(save, 0, 1);
+        save.Name = "SaveDevicesAction";
+        content.Controls.Add(save, 0, 0);
         _maintenanceButton.Dock = DockStyle.Right;
         _maintenanceButton.Width = 180;
         _maintenanceButton.Click += (_, _) => ShowDataMaintenance();
-        content.Controls.Add(_maintenanceButton, 1, 1);
+        content.Controls.Add(_maintenanceButton, 1, 0);
         var note = MLabel("掃描設備在此頁設定；SODA 註冊及 MQTT 連線請至「伺服器同步」。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
         content.Controls.Add(note, 0, 2);
@@ -342,19 +362,27 @@ internal sealed partial class MainForm
 
     private void UpdateConnectionLine()
     {
-        int deviceCount=_scannerProfiles.Count+(_edge?.Devices.Count??0);
-        if(_scannerProfiles.Count==0&&(_edge is null||_edge.PrimaryTcpEnabled))deviceCount++;
-        _unifiedSummary.Text=$"已設定 {deviceCount} 台設備\nUSB HID：{_edge?.Devices.Count(d=>d.Kind=="hid")??0}\nTCP / COM：{deviceCount-(_edge?.Devices.Count(d=>d.Kind=="hid")??0)}";
-        if (_scannerProfiles.Count > 0 || _edge?.Devices.Count > 0)
+        var profiles = UnifiedDeviceModel.Read(ReadForm());
+        string[] lines = profiles.Select(p => $"{RoleLabel(p.Role)}  /  {EndpointLabel(p)}  /  {p.DeviceId}").ToArray();
+        if (!_unifiedSummary.Items.Cast<string>().SequenceEqual(lines))
         {
-            _connectionLine.Text = $"{deviceCount} 台獨立掃描器";
-            _networkNote.Text = "已設定多設備 · 實際連線狀態見概覽與設備監控";
-            return;
+            _unifiedSummary.BeginUpdate();
+            try
+            {
+                _unifiedSummary.Items.Clear();
+                _unifiedSummary.Items.AddRange(lines);
+            }
+            finally { _unifiedSummary.EndUpdate(); }
         }
-        _connectionLine.Text = $"{_host.Text.Trim()}  :  {_port.Value}";
-        _networkNote.Text = _mode.SelectedItem?.ToString() == "listen"
-            ? "listen：本機監聽，等待掃描器連入"
-            : "connect：Collector 主動連線至掃描器";
+        _connectionLine.Text = profiles.Count == 1 ? EndpointLabel(profiles[0]) : $"已設定 {profiles.Count} 台掃描器";
+        if (_collectorCts == null)
+        {
+            _networkNote.ForeColor = MutedModern;
+            _networkNote.Text = profiles.Count == 0 ? "請先到設備設定新增掃描器"
+                : profiles.Count == 1 ? $"{RoleLabel(profiles[0].Role)} · {profiles[0].DeviceId}"
+                : string.Join("   ·   ", profiles.Take(2).Select(p => $"{RoleLabel(p.Role)} {EndpointLabel(p)}"))
+                    + (profiles.Count > 2 ? $"   +{profiles.Count - 2}" : "");
+        }
     }
 
     private void ShowDiscovery()
@@ -491,6 +519,7 @@ internal sealed partial class MainForm
     private static void PrepareAction(Button button, string label, Color bg, Color? ink = null)
     {
         button.Text = label;
+        button.AutoSize = false;
         button.BackColor = bg;
         button.ForeColor = ink ?? Color.White;
         button.FlatStyle = FlatStyle.Flat;

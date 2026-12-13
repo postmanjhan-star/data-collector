@@ -9,8 +9,44 @@ public static class EdgeIntegrationSelfTest
         if (!condition) throw new InvalidOperationException(label);
     }
 
+    static void VerifyManagedDeviceLimit()
+    {
+        var cfg = new Settings
+        {
+            Edge = new EdgeOptions
+            {
+                MqttEnabled = true, ManagedMqtt = true, MqttHost = "broker.example",
+                MqttUsername = "test-collector"
+            }
+        };
+        for (int i = 1; i <= 32; ++i)
+            cfg.Edge.Devices.Add(new EdgeScannerProfile { DeviceId = $"USB-{i}", Endpoint = $"hid-{i}", Framing = "enter" });
+
+        void CheckCount(int expected)
+        {
+            cfg.Edge.Validate(cfg);
+            using var inventory = JsonDocument.Parse(ManagedProtocol.Inventory(cfg, Guid.NewGuid().ToString("D")));
+            Require(inventory.RootElement.GetProperty("devices").GetArrayLength() == expected,
+                $"Expected {expected} active devices in managed inventory");
+        }
+
+        CheckCount(33); // 32 HID + default primary TCP
+        cfg.Edge.PrimaryTcpEnabled = false;
+        CheckCount(32);
+        cfg.Edge.PrimaryTcpEnabled = true;
+        cfg.ScannerProfiles.Add(new ScannerProfile { DeviceId = "TOP", Transport = "serial", Host = "COM3" });
+        CheckCount(33); // profile replaces, rather than adds to, primary TCP
+        cfg.ScannerProfiles.Add(new ScannerProfile { DeviceId = "BOTTOM", Transport = "serial", Host = "COM4" });
+        bool rejected = false;
+        try { cfg.Edge.Validate(cfg); } catch (ArgumentException) { rejected = true; }
+        Require(rejected, "SODA v3 must reject a combined inventory of 34 devices");
+        cfg.Edge.ManagedMqtt = false;
+        cfg.Edge.Validate(cfg); // Do not impose the SODA v3 limit on independent deployments.
+    }
+
     public static void Run()
     {
+        VerifyManagedDeviceLimit();
         var old = JsonSerializer.Deserialize<Settings>("{}")!;
         Require(!old.UsesEdge, "Legacy JSON must retain legacy database and transport");
         var cfg = JsonSerializer.Deserialize<Settings>("""{"Edge":{"TestMode":true}}""")!;

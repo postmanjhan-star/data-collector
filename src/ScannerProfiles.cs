@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.ComponentModel;
 using System.IO.Ports;
 using System.Net;
 using System.Net.Sockets;
@@ -9,6 +10,7 @@ namespace HF811Collector;
 public sealed class ScannerProfile
 {
     public string DeviceId { get; set; } = "";
+    [TypeConverter(typeof(ScannerRoleConverter))]
     public string Role { get; set; } = "manual";
     public string Transport { get; set; } = "tcp-connect";
     public string Host { get; set; } = "127.0.0.1";
@@ -74,6 +76,13 @@ public sealed class ScannerProfile
         Framing = Framing, IdleGapMs = IdleGapMs, ReconnectMs = ReconnectMs,
         TriggerOnHex = TriggerOnHex, TriggerOffHex = TriggerOffHex
     };
+}
+
+public sealed class ScannerRoleConverter : StringConverter
+{
+    public override bool GetStandardValuesSupported(ITypeDescriptorContext? context) => true;
+    public override bool GetStandardValuesExclusive(ITypeDescriptorContext? context) => true;
+    public override StandardValuesCollection GetStandardValues(ITypeDescriptorContext? context) => new(new[] { "manual", "top", "bottom" });
 }
 
 public static class ScannerProfilesRunner

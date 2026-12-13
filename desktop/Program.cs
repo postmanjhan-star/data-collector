@@ -19,6 +19,7 @@ internal static class Program
                 var settings = System.Text.Json.JsonSerializer.Deserialize<CollectorOptions>(File.ReadAllText(template))
                     ?? throw new InvalidDataException("Invalid configuration template");
                 settings.Validate();
+                UpdateSelfTest.Run();
                 DiscoverySelfTest.Run();
                 DeploymentProfile.SelfTest();
                 UnifiedDeviceModel.SelfTest();
@@ -40,7 +41,19 @@ internal static class Program
             }
 
             bool background = args.Any(x => x is "--background" or "--minimized");
-            Application.Run(new MainForm(background));
+            using var main = new MainForm(background);
+            Application.Run(main);
+            mutex.Dispose();
+            if (main.InstallAfterExit is { } release)
+            {
+                try { ReleaseUpdater.Launch(release, main.ReopenAfterInstall); }
+                catch (Exception error)
+                {
+                    MessageBox.Show("未安裝更新，請重新開啟程式並重試。\n" + error.Message,
+                        "軟體更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 1;
+                }
+            }
             return 0;
         }
         catch (Exception ex)

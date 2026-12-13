@@ -17,6 +17,9 @@ public sealed class EdgeScannerProfile
 }
 public sealed class EdgeOptions
 {
+    // SODA v3 MAX_DEVICES_PER_COLLECTOR applies to the entire inventory.
+    private const int ManagedDeviceLimit = 33;
+
     // Old configs intentionally start in safe test mode; v1 database is not replayed.
     public bool TestMode { get; set; } = true;
     public bool PrimaryTcpEnabled { get; set; } = true;
@@ -49,7 +52,7 @@ public sealed class EdgeOptions
         if (!ValidRole(PrimaryRole)) throw new ArgumentException("主 TCP 設備角色無效");
         ScannerProfile.ValidateAll(cfg.ScannerProfiles, cfg.ApiPort);
         bool hasProfiles = cfg.ScannerProfiles.Count > 0;
-        if (hasProfiles && Devices.Any(d => d.Kind != "hid"))
+        if (hasProfiles && Devices.Any(d => d?.Kind != "hid"))
             throw new ArgumentException("使用進階掃描器清單時，Edge 額外設備僅允許 USB HID；TCP / COM 請在掃描器清單管理");
         if (!hasProfiles && !PrimaryTcpEnabled && Devices.Count == 0) throw new ArgumentException("至少啟用一個掃描設備");
         if (!TestMode && !hasProfiles && PrimaryTcpEnabled && IsLoopback(cfg.Host)) throw new ArgumentException("本機 TCP 模擬器只能使用測試模式");
@@ -95,6 +98,10 @@ public sealed class EdgeOptions
                 if (!TestMode && IsLoopback(d.Endpoint)) throw new ArgumentException("本機 TCP 模擬器只能使用測試模式");
             }
         }
+        // ids reflects the same precedence as ManagedProtocol.Inventory: profiles
+        // replace the primary TCP device, then all extra devices are appended.
+        if (IsManaged && ids.Count > ManagedDeviceLimit)
+            throw new ArgumentException($"SODA 管理模式每台 Collector 最多 {ManagedDeviceLimit} 個設備，目前共 {ids.Count} 個。請減少設備或分配給另一台 Collector。");
         if (MqttEnabled)
         {
             if (ManagedMqtt && (!MqttTls || string.IsNullOrWhiteSpace(MqttUsername) || MqttPrefix != "factory/collector" || !ManagedProtocol.ValidId(cfg.CollectorId) || (!hasProfiles && PrimaryTcpEnabled && !ManagedProtocol.ValidId(cfg.DeviceId)) || cfg.ScannerProfiles.Any(p => !ManagedProtocol.ValidId(p.DeviceId.Trim())) || Devices.Any(d => !ManagedProtocol.ValidId(d.DeviceId))))

@@ -15,13 +15,37 @@ internal sealed partial class MainForm
             && _scannerProfiles.Count == 0 && _mode.SelectedItem?.ToString() == "connect";
     }
 
+    internal static string RoleLabel(string role) => role switch
+    {
+        "top" => "上掃", "bottom" => "下掃", "manual" => "一般", _ => "未指定"
+    };
+
+    internal static string EndpointLabel(ScannerProfile device) => device.Transport switch
+    {
+        "hid" => "USB HID",
+        "serial" => device.Host,
+        "tcp-listen" => $"監聽 {device.Host}:{device.Port}",
+        _ => $"{device.Host}:{device.Port}"
+    };
+
+    internal static string StateLabel(string state) => state switch
+    {
+        "connected" => "已連線", "listening" => "等待連入", "connecting" => "連線中",
+        "detected" => "HID 已偵測", "retrying" => "等待重連", "starting" => "啟動中",
+        "inactive" => "歷史設備", "stopped" => "未啟動", _ => "狀態未知"
+    };
+
     internal static (string Text, bool Healthy) SummarizeDeviceHealth(IReadOnlyList<string> states)
     {
-        int connected = states.Count(s => s == "connected");
         if (states.Count == 0) return ("設備狀態未知", false);
-        if (connected == states.Count) return ($"設備連線 {connected}/{states.Count}", true);
-        if (states.Any(s => s == "retrying")) return ($"等待重連 {connected}/{states.Count}", false);
-        return ($"等待設備 {connected}/{states.Count}", false);
+        int connected = states.Count(s => s == "connected");
+        int detected = states.Count(s => s == "detected");
+        string ratio = $"{connected + detected}/{states.Count}";
+        if (connected == states.Count) return ($"設備連線 {ratio}", true);
+        // Raw Input enumeration only proves presence, never successful scanning.
+        if (connected + detected == states.Count) return ($"含 HID 偵測 {ratio}", false);
+        if (states.Any(s => s == "retrying")) return ($"等待重連 {ratio}", false);
+        return ($"等待設備 {ratio}", false);
     }
 
     private void RefreshDeviceHealth()
@@ -39,7 +63,13 @@ internal sealed partial class MainForm
         }
         var snapshots = _store.DeviceSnapshots().ToDictionary(x => x.DeviceId, x => x.State, StringComparer.Ordinal);
         var result = SummarizeDeviceHealth(_activeDeviceIds.Select(id => snapshots.GetValueOrDefault(id, "unknown")).ToArray());
-        SetStatus(result.Text, result.Healthy ? Success : Warning);
+        var issue = _activeDeviceIds.FirstOrDefault(id => snapshots.GetValueOrDefault(id) is not ("connected" or "detected"));
+        bool hid = _activeDeviceIds.Any(id => snapshots.GetValueOrDefault(id) == "detected");
+        SetStatus(result.Text, result.Healthy ? Success : issue == null ? MutedModern : Warning);
+        _networkNote.ForeColor = issue == null ? MutedModern : Warning;
+        _networkNote.Text = issue != null
+            ? $"{StateLabel(snapshots.GetValueOrDefault(issue, "unknown"))} · {issue}　點上方查看設備"
+            : hid ? "已偵測到 HID，請掃碼核對收碼時間" : "已連線，點上方查看各設備的收碼時間";
     }
 
     // Edits a draft only. No production writes, no scan upload, no automatic hardware commands.

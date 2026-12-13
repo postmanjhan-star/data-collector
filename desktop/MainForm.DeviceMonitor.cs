@@ -10,28 +10,66 @@ internal sealed partial class MainForm
     {
         using var dialog = new Form { Text = "設備即時狀態與統計", Size = new Size(1000, 460), MinimumSize = new Size(650, 320),
             StartPosition = FormStartPosition.CenterParent, Font = Font };
-        var grid = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false, RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.AllCells,
-            AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells };
-        foreach (var column in new[] { "設備 ID", "連線狀態", "總筆數", "有效", "重複", "NOREAD", "最後收碼 UTC" })
-            grid.Columns.Add(column, column);
+        var grid = new DataGridView
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, RowHeadersVisible = false,
+            AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells, BackgroundColor = Color.White,
+            AlternatingRowsDefaultCellStyle = { BackColor = Color.FromArgb(237, 242, 243) }
+        };
+        foreach (var (heading, width) in new[] { ("設備代號", 130), ("角色", 68), ("端點", 138), ("狀態", 104),
+            ("最後收碼（本機時間）", 170), ("總筆數", 86), ("有效", 76), ("重複", 76), ("NOREAD", 90) })
+            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = heading, Width = LogicalToDeviceUnits(width),
+                SortMode = DataGridViewColumnSortMode.NotSortable });
+        grid.Columns[0].Frozen = true;
+        var configured = UnifiedDeviceModel.Read(ReadForm());
+        var rows = new Dictionary<string, DataGridViewRow>(StringComparer.Ordinal);
+        foreach (var device in configured)
+        {
+            string id = device.DeviceId.Trim();
+            int index = grid.Rows.Add(id, RoleLabel(device.Role), EndpointLabel(device));
+            rows[id] = grid.Rows[index];
+        }
+        var triggerOn = new Button { Text = "手動 Trigger ON", AutoSize = true };
+        var triggerOff = new Button { Text = "手動 Trigger OFF", AutoSize = true };
+        var hint = new Label { AutoSize = true, Padding = new Padding(4, 6, 0, 0), ForeColor = MutedModern };
+        void UpdateSelection()
+        {
+            string? id = grid.CurrentRow?.Cells[0].Value?.ToString();
+            triggerOn.Enabled = id != null && !_stopping && _store?.CanTrigger(id, true) == true;
+            triggerOff.Enabled = id != null && !_stopping && _store?.CanTrigger(id, false) == true;
+        }
+        grid.SelectionChanged += (_, _) => UpdateSelection();
         void Refresh()
         {
-            string? selected = grid.CurrentRow?.Cells[0].Value?.ToString();
-            grid.Rows.Clear();
-            var rows = _store?.DeviceSnapshots();
-            if (rows != null)
-                foreach (var v in rows) grid.Rows.Add(v.DeviceId, v.State switch
+            // Keep the current row and both scroll offsets while live statistics change.
+            try
+            {
+                var snapshots = _store?.DeviceSnapshots().ToDictionary(v => v.DeviceId, StringComparer.Ordinal);
+                foreach (var (id, row) in rows)
                 {
-                    "connected" => "已連線", "listening" => "等待設備", "connecting" => "連線中",
-                    "retrying" => "等待重連", "starting" => "啟動中", _ => "未啟動"
-                }, v.Total, v.Accepted, v.Duplicates, v.NoReads, v.LastScanUtc);
-            else
-                foreach (var id in UnifiedDeviceModel.Read(ReadForm()).Select(s => s.DeviceId))
-                    grid.Rows.Add(id, "未啟動", "—", "—", "—", "—", "—");
-            if (selected != null)
-                foreach (DataGridViewRow row in grid.Rows)
-                    if (row.Cells[0].Value?.ToString() == selected) { grid.CurrentCell = row.Cells[0]; break; }
+                    var data = snapshots?.GetValueOrDefault(id);
+                    string state = data?.State ?? (_store == null ? "stopped" : "unknown");
+                    row.Cells[3].Value = StateLabel(state);
+                    row.Cells[3].Style.ForeColor = state switch
+                    {
+                        "connected" => Success, "retrying" => Warning, _ => InkModern
+                    };
+                    row.Cells[4].Value = DateTimeOffset.TryParse(data?.LastScanUtc, out var last)
+                        ? last.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
+                    row.Cells[5].Value = data?.Total.ToString("N0") ?? "—";
+                    row.Cells[6].Value = data?.Accepted.ToString("N0") ?? "—";
+                    row.Cells[7].Value = data?.Duplicates.ToString("N0") ?? "—";
+                    row.Cells[8].Value = data?.NoReads.ToString("N0") ?? "—";
+                }
+                hint.Text = _store == null ? "啟動收集後可查看收碼紀錄" : "僅列目前設定的設備，統計包含歷史收碼";
+                UpdateSelection();
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException)
+            {
+                hint.Text = "統計讀取失敗，保留上次結果";
+                triggerOn.Enabled = triggerOff.Enabled = false;
+            }
         }
         using var timer = new System.Windows.Forms.Timer { Interval = 1000 };
         timer.Tick += (_, _) => Refresh();
@@ -45,18 +83,23 @@ internal sealed partial class MainForm
             commands.Enabled = false;
             try
             {
-                if (MessageBox.Show(dialog, $"向 {id} 發送已設定的 {(on ? "ON" : "OFF")} 指令？請確認設備已切換至可安全操作的測試狀態。", "確認手動觸發", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                if (MessageBox.Show(dialog, $"向 {id} 發送已設定的 {(on ? "ON" : "OFF")} 指令？請確認設備已切換至可安全操作的測試狀態。", "確認手動觸發", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 await _store.TriggerAsync(id, on, _collectorCts.Token);
                 AppendLog($"手動 Trigger {(on ? "ON" : "OFF")} 已送出至 {id}（不代表掃描成功）。");
             }
             catch (Exception ex) { MessageBox.Show(dialog, ex.Message, "Trigger 未完成"); }
-            finally { commands.Enabled = true; if (!dialog.IsDisposed) timer.Start(); }
+            finally
+            {
+                if (!dialog.IsDisposed && dialog.Visible)
+                {
+                    commands.Enabled = true;
+                    timer.Start();
+                }
+            }
         }
-        var on = new Button { Text = "手動 Trigger ON", AutoSize = true };
-        var off = new Button { Text = "手動 Trigger OFF", AutoSize = true };
-        on.Click += async (_, _) => await Send(true);
-        off.Click += async (_, _) => await Send(false);
-        commands.Controls.AddRange(new Control[] { on, off });
+        triggerOn.Click += async (_, _) => await Send(true);
+        triggerOff.Click += async (_, _) => await Send(false);
+        commands.Controls.AddRange(new Control[] { triggerOn, triggerOff, hint });
         dialog.Controls.Add(grid); dialog.Controls.Add(commands);
         Refresh(); timer.Start(); dialog.ShowDialog(this); timer.Stop();
     }

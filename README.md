@@ -1,4 +1,14 @@
-# HF811 Collector — 使用手冊（v1.5）
+# SMT Data Collector 2.5.0
+
+Windows x64 產線掃碼工具，支援 USB HID、多支 COM、TCP、離線 SQLite 與 SODA 管理模式。安裝檔沿用 HF811Collector 檔名及原有 AppId。
+
+[下載 Windows 安裝檔](https://github.com/postmanjhan-star/data-collector/releases/latest) · [設備設定、更新與復原](docs/DC-2.5.0.md)
+
+首次從 2.4.1 或早期版本升級請手動安裝。之後可從「軟體更新」選擇檢查、通知，或在目前使用者預設安裝時選擇背景下載並於結束程式後安裝。
+
+## 舊版單台 HF811 與 HTTP Receiver 參考
+
+以下說明保留給使用單機 HTTP 接收端的部署。新版多設備、SODA 與升級操作請先查閱上方 2.5.0 手冊。
 
 Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，透過 TCP 接收 Honeywell HF811 的條碼，**先存本機 SQLite**，可再經 HTTPS 自動同步到公司的 **Python FastAPI 或 PHP** 伺服器。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
 
