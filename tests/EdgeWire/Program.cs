@@ -50,7 +50,10 @@ using (var store = new ScanStore(path, 60000, "NOREAD"))
         var wire = ManagedProtocol.Scan(cfg, id, scan);
         if (wire != File.ReadAllText(Path.Combine(folder, $"scan-{index}.json"))) throw new Exception("Payload drift");
         var ack = File.ReadAllText(Path.Combine("tests", "EdgeWire", $"ack-{index}.json"));
+        var replay = File.ReadAllText(Path.Combine("tests", "EdgeWire", $"duplicate-{index}.json"));
         var digest = ManagedProtocol.Hash(wire);
+        if (ack == replay || !ManagedProtocol.MatchesAck(replay, id, "test", scan.EventId, digest))
+            throw new Exception($"Missing SODA replay acknowledgement #{index}");
         if (!ManagedProtocol.MatchesAck(ack, id, "test", scan.EventId, digest) ||
             ManagedProtocol.MatchesAck(ack, id, "production", scan.EventId, digest) ||
             ManagedProtocol.MatchesAck(ack, id, "test", scan.EventId, ManagedProtocol.Hash(wire + " ")) ||
