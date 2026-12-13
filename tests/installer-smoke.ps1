@@ -2,6 +2,7 @@
 param(
     [ValidateSet('CurrentUser', 'AllUsers')]
     [string]$InstallMode = 'CurrentUser',
+    [string]$PriorSetup = '',
     [string]$InstallerPath = (Join-Path $PSScriptRoot '..\dist\installer\HF811Collector-win-x64-Setup.exe')
 )
 $ErrorActionPreference = 'Stop'
@@ -76,7 +77,8 @@ $oldHash = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
 
 try {
     Write-Host "Installing $InstallMode scope: $installer" -ForegroundColor Cyan
-    $setup = Start-Process -FilePath $installer -ArgumentList @(
+    $first = if ($PriorSetup) { (Resolve-Path $PriorSetup).Path } else { $installer }
+    $setup = Start-Process -FilePath $first -ArgumentList @(
         $scope, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
         $initialTask, ('/LOG="{0}"' -f $logFile)
     ) -Wait -PassThru
@@ -84,6 +86,7 @@ try {
         throw "Installer exited $($setup.ExitCode). Review $logFile"
     }
 
+    if ($PriorSetup -and (Get-Item $desktopExe).VersionInfo.FileVersion -notlike '2.4.1*') { throw 'Wrong starting release' }
     $required = @(
         $exe,
         $desktopExe,
@@ -171,6 +174,7 @@ with sqlite3.connect(db) as conn:
     & $exe init-config
     if ($LASTEXITCODE -ne 0) { throw "Post-upgrade init-config exited $LASTEXITCODE" }
     Assert-PreservedData $hashes
+    if ($PriorSetup -and (Get-Item $desktopExe).VersionInfo.FileVersion -notlike '2.5.0*') { throw 'Wrong upgraded release' }
     Assert-StartupTask
     Write-Host "UPGRADE PASS: $InstallMode kept startup preference, config, identity and pending SQLite data."
 

@@ -54,3 +54,40 @@ jobs:
         if: steps.phase.outputs.run != ''
         shell: pwsh
         run: dotnet run --project tests/EdgeWire -c Release -- verify wire
+
+  upgrade:
+    if: contains(github.event.head_commit.message, 'upgrade smoke')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch prior 2.4.1 installer
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48748362029
+          name: HF811Collector-win-x64-Setup
+          path: prior
+      - name: Fetch exact release candidate
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49116345689
+          name: HF811Collector-win-x64-Setup
+          path: candidate
+      - name: Verify both checksums and upgrade real 2.4.1 installations
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($folder in 'prior','candidate') {
+            $setup = "$folder/HF811Collector-win-x64-Setup.exe"
+            $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+            if ((Get-Content "$folder/SHA256SUMS.txt" -Raw).Trim() -ne "SHA256 $hash  HF811Collector-win-x64-Setup.exe") { throw 'Bad checksum' }
+            if ($folder -eq 'candidate' -and $hash -ne 'E2AB66E7A69659DC2CACD2A79EC121BD94B29422BED05D929C6CCB1437117E5B') { throw 'Wrong release candidate' }
+            Write-Host "$folder $hash bytes=$((Get-Item $setup).Length)"
+          }
+          foreach ($scope in 'CurrentUser','AllUsers') {
+            ./tests/installer-smoke.ps1 -InstallMode $scope -InstallerPath candidate/HF811Collector-win-x64-Setup.exe -PriorSetup prior/HF811Collector-win-x64-Setup.exe
+          }
