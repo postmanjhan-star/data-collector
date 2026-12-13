@@ -1,0 +1,56 @@
+name: Collector and isolated SODA outbox round trip
+on:
+  push:
+    branches: [integration/soda-wire-2.5.0]
+    paths: ['tests/EdgeWire/**', '.github/workflows/soda-wire.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wire:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      SOURCE: 6f30b4cdd474e4516d6f07a84a57859a0cde1b5d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify exact release sources and determine phase
+        id: phase
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$SOURCE" HEAD -- src desktop installer build.ps1
+          if test -f tests/EdgeWire/source-run.txt; then
+            run=$(cat tests/EdgeWire/source-run.txt)
+            [[ "$run" =~ ^[0-9]+$ ]]
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create synthetic outbox with release code
+        if: steps.phase.outputs.run == ''
+        shell: pwsh
+        run: dotnet run --project tests/EdgeWire -c Release -- export wire
+      - uses: actions/upload-artifact@v4
+        if: steps.phase.outputs.run == ''
+        with:
+          name: collector-test-outbox
+          path: wire/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Restore original SQLite outbox from export run
+        if: steps.phase.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.phase.outputs.run }}
+          name: collector-test-outbox
+          path: wire/
+      - name: Match SODA worker receipts and reopen original outbox
+        if: steps.phase.outputs.run != ''
+        shell: pwsh
+        run: dotnet run --project tests/EdgeWire -c Release -- verify wire
