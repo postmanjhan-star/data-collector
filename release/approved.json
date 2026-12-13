@@ -1,0 +1,12 @@
+{
+  "version": "2.5.0",
+  "source": "6f30b4cdd474e4516d6f07a84a57859a0cde1b5d",
+  "sha256": "e2ab66e7a69659dc2cacd2a79ec121bd94b29422bed05d929c6ccb1437117e5b",
+  "size": 61337076,
+  "build": 49116345689,
+  "receivers": 49116345695,
+  "export": 49116931244,
+  "export_commit": "85fde02db03c2fe836a5993bc4d596142ecc4361",
+  "verify": 49117127458,
+  "verify_commit": "8f4ce7e46fd6aaa42f0f07a85092e8d2361dcdcf"
+}
