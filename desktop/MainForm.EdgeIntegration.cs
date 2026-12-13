@@ -109,7 +109,9 @@ internal sealed partial class MainForm
             _ => "尚未建立"
         };
         _overviewSync.Text = cfg.Edge.IsManaged ? env + " · " + phase : env + " · 舊版 MQTT";
-        _overviewSync.ForeColor = cfg.Edge.IsManaged && link.LastAckUtc.HasValue ? Success : MutedModern;
+        _overviewSync.ForeColor = !cfg.Edge.IsManaged ? MutedModern
+            : link.Phase == "retry" ? Warning
+            : link.Phase == "ready" && link.LastAckUtc.HasValue && counts.Pending == 0 ? Success : MutedModern;
         _overviewSyncDetail.Text = cfg.Edge.IsManaged
             ? $"SODA 入庫確認 {counts.Delivered:N0} / 待確認 {counts.Pending:N0}"
             : $"Broker 確認 {counts.Delivered:N0} / 待傳 {counts.Pending:N0}（非入庫）";

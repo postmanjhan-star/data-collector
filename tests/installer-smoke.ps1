@@ -7,29 +7,64 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # The test installs and uninstalls real programs. Never execute it on production laptops.
-if ($env:GITHUB_ACTIONS -ne 'true') {
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Installer smoke tests are restricted to disposable GitHub Actions runners.'
 }
 
 $installer = (Resolve-Path -LiteralPath $InstallerPath -ErrorAction Stop).Path
 $dataDir = Join-Path $env:LOCALAPPDATA 'HF811Collector'
 $configPath = Join-Path $dataDir 'config.json'
+$identityPath = Join-Path $dataDir 'installation-id.txt'
+$dbPath = Join-Path $dataDir 'data\scans.sqlite3.v3-managed-test.sqlite3'
 $commonStartMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\HF811 Collector'
 $userStartMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\HF811 Collector'
 if ($InstallMode -eq 'AllUsers') {
     $appDir = Join-Path $env:ProgramFiles 'HF811Collector'
     $groupDir = $commonStartMenu
     $scope = '/ALLUSERS'
+    $startup = Join-Path ([Environment]::GetFolderPath('CommonStartup', 'DoNotVerify')) 'HF811 Collector.lnk'
+    $initialTask = '/TASKS=!startup'
 }
 else {
     $appDir = Join-Path $env:LOCALAPPDATA 'Programs\HF811Collector'
     $groupDir = $userStartMenu
     $scope = '/CURRENTUSER'
+    $startup = Join-Path ([Environment]::GetFolderPath('Startup', 'DoNotVerify')) 'HF811 Collector.lnk'
+    $initialTask = '/TASKS=startup'
 }
 $logFile = Join-Path $env:RUNNER_TEMP "HF811Collector-install-smoke-$InstallMode.log"
 $exe = Join-Path $appDir 'HF811Collector.exe'
 $desktopExe = Join-Path $appDir 'HF811Collector.Desktop.exe'
 $uninstaller = Join-Path $appDir 'unins000.exe'
+$template = Join-Path $appDir 'config.default.json'
+
+function Invoke-UpgradeSmoke([string]$Case) {
+    # Deliberately omit /TASKS. Unattended upgrades must inherit the last choice.
+    $log = Join-Path $env:RUNNER_TEMP "HF811Collector-install-smoke-$InstallMode-$Case.log"
+    $process = Start-Process -FilePath $installer -PassThru -ArgumentList @(
+        $scope, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCLOSEAPPLICATIONS',
+        ('/DIR="{0}"' -f $appDir), ('/LOG="{0}"' -f $log)
+    )
+    if (-not $process.WaitForExit(120000)) {
+        $process.Kill($true)
+        throw "Upgrade timed out during $Case. Review $log"
+    }
+    return $process.ExitCode
+}
+
+function Assert-StartupTask {
+    if ((Test-Path -LiteralPath $startup -PathType Leaf) -ne ($initialTask -eq '/TASKS=startup')) {
+        throw "Unexpected startup preference for $InstallMode at $startup"
+    }
+}
+
+function Assert-PreservedData([hashtable]$Hashes) {
+    foreach ($path in $Hashes.Keys) {
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Hashes[$path]) {
+            throw "Upgrade or uninstall modified per-user data: $path"
+        }
+    }
+}
 
 if (Test-Path -LiteralPath $appDir) {
     throw "Refusing to overwrite an existing installation: $appDir"
@@ -43,7 +78,7 @@ try {
     Write-Host "Installing $InstallMode scope: $installer" -ForegroundColor Cyan
     $setup = Start-Process -FilePath $installer -ArgumentList @(
         $scope, '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
-        '/TASKS=!startup', "/LOG=$logFile"
+        $initialTask, ('/LOG="{0}"' -f $logFile)
     ) -Wait -PassThru
     if ($setup.ExitCode -ne 0) {
         throw "Installer exited $($setup.ExitCode). Review $logFile"
@@ -86,6 +121,58 @@ try {
         throw 'An existing user configuration was overwritten.'
     }
     Write-Host "Verified per-user config: $configPath"
+    Assert-StartupTask
+
+    # The two scope tests share the same disposable Windows account. Never
+    # overwrite an existing scan database or identity to prepare these fixtures.
+    if (-not $oldHash) {
+        $settings = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
+        $settings.CollectorId = 'CI-PRESERVE-CUSTOM-SETTINGS'
+        $settings | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $configPath -Encoding utf8
+    }
+    if (-not (Test-Path -LiteralPath $identityPath)) {
+        [IO.File]::WriteAllText($identityPath, [guid]::NewGuid().ToString('D'))
+    }
+    if (-not (Test-Path -LiteralPath $dbPath)) {
+        # Python is used only on the hosted runner to seed a pending event.
+        @'
+import pathlib, sqlite3, sys, uuid
+db = pathlib.Path(sys.argv[1])
+db.parent.mkdir(parents=True, exist_ok=True)
+db.touch(exist_ok=False)
+with sqlite3.connect(db) as conn:
+    conn.execute("CREATE TABLE scans(event_id TEXT PRIMARY KEY, barcode TEXT, sync_status TEXT)")
+    conn.execute("INSERT INTO scans VALUES (?, 'CI-PENDING-PCB', 'pending')", (str(uuid.uuid4()),))
+'@ | python - $dbPath
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create pending SQLite test record' }
+    }
+    $hashes = @{}
+    foreach ($path in @($configPath, $identityPath, $dbPath)) {
+        $hashes[$path] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    }
+    # A missing bundled template proves that the successful upgrade actually
+    # repaired the install, while neither of the refused attempts touched it.
+    Remove-Item -LiteralPath $template
+    foreach ($mutexName in @('HF811Collector-Collector', 'HF811Collector-Desktop-GUI')) {
+        $guard = [Threading.Mutex]::new($false, $mutexName)
+        try {
+            $code = Invoke-UpgradeSmoke $mutexName
+            if ($code -eq 0 -or (Test-Path -LiteralPath $template)) {
+                throw "Installer ignored active application mutex: $mutexName"
+            }
+            Write-Host "Installer blocked while $mutexName was in use (code $code)."
+        }
+        finally { $guard.Dispose() }
+    }
+    $code = Invoke-UpgradeSmoke 'in-place'
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath $template -PathType Leaf)) {
+        throw "In-place installation failed for $InstallMode (code $code)."
+    }
+    & $exe init-config
+    if ($LASTEXITCODE -ne 0) { throw "Post-upgrade init-config exited $LASTEXITCODE" }
+    Assert-PreservedData $hashes
+    Assert-StartupTask
+    Write-Host "UPGRADE PASS: $InstallMode kept startup preference, config, identity and pending SQLite data."
 
     & $exe selftest
     if ($LASTEXITCODE -ne 0) { throw "Installed executable self-test exited $LASTEXITCODE" }
@@ -106,5 +193,6 @@ finally {
         if (Test-Path -LiteralPath $exe -PathType Leaf) {
             throw "Uninstall did not remove $exe"
         }
+        if ($hashes) { Assert-PreservedData $hashes }
     }
 }

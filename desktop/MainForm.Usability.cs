@@ -57,6 +57,7 @@ internal sealed partial class MainForm
             foreach (Control c in new Control[] { _syncEnabled, _serverUrl, _serverKey, _transportChoice, _showSecret, _syncInterval, _batchSize })
                 c.Enabled = false;
         RefreshDiscoveryAvailability();
+        if (_collectorCts == null) UpdateConnectionLine();
     }
 
     private void BrowseDatabase()
@@ -104,6 +105,7 @@ internal sealed partial class MainForm
 
     internal static void RunLayoutSelfTest()
     {
+        UnifiedDeviceDialog.SelfTest();
         using var form = new MainForm(false, layoutTest: true);
         try
         {
@@ -113,6 +115,23 @@ internal sealed partial class MainForm
             form.PerformLayout();
             Application.DoEvents();
             var toolbar = form.Controls.Find("CollectorActions", true).Single();
+            var update = form.Controls.Find("UpdateCenterAction", true).Single();
+            if (update is not Button || update.Parent?.Name != "CollectorNav")
+                throw new InvalidOperationException("Update center missing");
+            form.SwitchPage(1);
+            var save = form.Controls.Find("SaveDevicesAction", true).Single();
+            if (save.Parent is not TableLayoutPanel devices || devices.GetRow(save) != 0)
+                throw new InvalidOperationException("Settings save action not in first row");
+            form.Apply(new CollectorOptions { ScannerProfiles = new() {
+                new() { DeviceId = "UP", Transport = "serial", Role = "top", Host = "COM3" },
+                new() { DeviceId = "LOW", Transport = "serial", Role = "bottom", Host = "COM4" } } });
+            if (form._unifiedSummary.Items.Count != 2 || !form._networkNote.Text.Contains("上掃 COM3") ||
+                !form._networkNote.Text.Contains("下掃 COM4"))
+                throw new InvalidOperationException("Dual scanner role summary incorrect");
+            form.Apply(new CollectorOptions());
+            if (StateLabel("detected") == StateLabel("stopped") ||
+                SummarizeDeviceHealth(new[] { "connected", "detected" }).Healthy)
+                throw new InvalidOperationException("HID presence reported as scan confirmation");
             if (toolbar.Controls.OfType<Button>().Count() != 4 ||
                 toolbar.Controls.OfType<Button>().Any(button => button.Text == "設備設定"))
                 throw new InvalidOperationException("Duplicate device settings action");
@@ -151,7 +170,7 @@ internal sealed partial class MainForm
             if (!form.Controls.Find("DiscoverTcp", true).Single().Enabled) throw new InvalidOperationException("Connect discovery must be enabled");
             if (SummarizeDeviceHealth(new[] { "connected", "retrying" }).Healthy) throw new InvalidOperationException("Partial outage reported healthy");
             if (!SummarizeDeviceHealth(new[] { "connected", "connected" }).Healthy) throw new InvalidOperationException("Connected devices reported unhealthy");
-            foreach (Size size in new[] { new Size(1100, 740), new Size(1024, 640), new Size(900, 620) })
+            foreach (Size size in new[] { new Size(1100, 740), new Size(1024, 640), new Size(900, 620), new Size(820, 600) })
             {
                 form.Size = size;
                 foreach (int page in new[] { 0, 1, 2, 3 })
@@ -159,7 +178,9 @@ internal sealed partial class MainForm
                     form.SwitchPage(page);
                     form.PerformLayout();
                     Application.DoEvents();
-                    form.AssertTextFits("AppHeading", "AppSubtitle");
+                    form.AssertTextFits("AppHeading", "AppSubtitle", "UpdateCenterAction");
+                    if (!update.Visible || update.Right > update.Parent!.ClientSize.Width)
+                        throw new InvalidOperationException("Update action outside visible navigation");
                     if (page == 0)
                     {
                         form.AssertTextFits("ScannerConnectionNote", "OverviewSyncDetail", "StatTotal", "StatAccepted", "StatDuplicates", "StatNoReads");

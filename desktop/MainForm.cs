@@ -95,6 +95,7 @@ internal sealed partial class MainForm : Form
         menu.Items.Add("開啟資料與日誌", null, (_, _) => OpenDataFolder());
         menu.Items.Add("檢視狀態 API", null, (_, _) => OpenStats());
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("軟體更新", null, (_, _) => { RestoreWindow(); ShowUpdateCenter(); });
         menu.Items.Add("結束程式", null, async (_, _) => await ExitApplicationAsync());
 
         _tray = new NotifyIcon
@@ -115,6 +116,7 @@ internal sealed partial class MainForm : Form
         _timer = new System.Windows.Forms.Timer { Interval = 1000 };
         _timer.Tick += (_, _) => RefreshCounters();
         _timer.Start();
+        InitializeUpdates();
         UpdateButtons();
     }
 
@@ -157,6 +159,8 @@ internal sealed partial class MainForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         AppLog.MessageWritten -= OnDiagnostic;
+        _updateLifetime.Cancel();
+        _updateTimer?.Dispose();
         _timer.Stop();
         _timer.Dispose();
         _tray.Visible = false;
@@ -326,7 +330,7 @@ internal sealed partial class MainForm : Form
 
     private void StartCollector()
     {
-        if (_collectorCts != null || _stopping || _maintenanceBusy) return;
+        if (_collectorCts != null || _stopping || _maintenanceBusy || _closingForReal) return;
         if (!SaveSettings(notify: false)) return;
 
         try
@@ -630,9 +634,14 @@ internal sealed partial class MainForm : Form
     {
         if (_closingForReal) return;
         _closingForReal = true;
+        _updateLifetime.Cancel();
         _tray.Visible = false;
         await StopSimulatorAsync();
         await StopCollectorAsync();
+        if (!_stopping && _collectorCts == null && _simulatorTask == null && !_maintenanceBusy &&
+            !_manualSyncBusy && !_receiverProbeBusy && !_updating &&
+            (_installNow || _updateMode == UpdateMode.OnExit))
+            InstallAfterExit = _staged;
         Close();
     }
 }

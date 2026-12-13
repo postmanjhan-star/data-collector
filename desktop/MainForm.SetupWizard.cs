@@ -6,7 +6,12 @@ internal sealed partial class MainForm
 {
     private bool _offerInitialSetup;
     private readonly Button _setupWizardButton=MButton("快速設定精靈",BlueModern,true);
-    private readonly Label _unifiedSummary=MLabel("",10,false,MutedModern);
+    private readonly ListBox _unifiedSummary = new()
+    {
+        Name = "DeviceSummary", AccessibleName = "已設定的掃描設備",
+        Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true,
+        BorderStyle = BorderStyle.FixedSingle, ForeColor = InkModern
+    };
     private bool CommitDeviceDraft(CollectorOptions draft)
     {
         try
