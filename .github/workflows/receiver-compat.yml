@@ -3,7 +3,7 @@ name: Validate PHP and Python HF811 Receivers
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feature/dc-2.5.0-updates]
     paths:
       - 'server-python/**'
       - 'server-php/**'
