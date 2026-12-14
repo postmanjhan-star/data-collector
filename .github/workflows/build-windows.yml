@@ -2,8 +2,8 @@ name: Build HF811 Windows 10 x64 Installer
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/dc-2.5.0-updates, feat/smt-mqtt-shadow, feature/dc-ux-001, integration/dc-2.2.0, integration/dc-2.3.0, feature/dc-2.4.0-ux-profiles]
-    paths: ['src/**', 'server/**', 'desktop/**', 'installer/**', 'build.ps1', 'tests/**', '.github/workflows/build-windows.yml']
+    branches: [main, codex/gitea-updates, feature/dc-2.5.0-updates, feat/smt-mqtt-shadow, feature/dc-ux-001, integration/dc-2.2.0, integration/dc-2.3.0, feature/dc-2.4.0-ux-profiles]
+    paths: ['src/**', 'server/**', 'desktop/**', 'installer/**', 'build.ps1', 'tests/**', 'tools/gitea_updates.py', '.github/workflows/build-windows.yml']
 
 jobs:
   build:
@@ -16,6 +16,8 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Test Gitea update synchronization and promotion
+        run: python -B -m unittest discover -s tests -p test_gitea_updates.py -v
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
@@ -24,6 +26,21 @@ jobs:
         env:
           HF811_LAYOUT_TEST_OUTPUT: ${{ runner.temp }}/hf811-layout
         run: .\build.ps1
+      - name: Check installer payload for repository identifiers
+        shell: pwsh
+        run: |
+          @'
+          import os, pathlib
+          repo = os.environ["GITHUB_REPOSITORY"]
+          payload = ["dist/win-x64/HF811Collector.exe", "dist/win-x64-desktop/HF811Collector.Desktop.exe",
+                     "dist/installer/HF811Collector-win-x64-Setup.exe"]
+          for path in payload:
+              data = pathlib.Path(path).read_bytes().lower()
+              for marker in [repo.split("/")[0], repo, "raw.githubusercontent.com/" + repo]:
+                  if any(marker.lower().encode(enc) in data for enc in ("utf-8", "utf-16le")):
+                      raise SystemExit("Repository identity found in " + path)
+          '@ | python -
+          if ($LASTEXITCODE) { throw 'Installer identifier check failed' }
       - name: Upload WinForms layout evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -67,7 +84,8 @@ jobs:
         run: |
           @(
             "Source commit: $env:GITHUB_SHA"
-            "CI run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            "Build ID: $env:GITHUB_RUN_ID"
+            "Version: $((Get-Item dist/win-x64-desktop/HF811Collector.Desktop.exe).VersionInfo.FileVersion)"
           ) | Set-Content -LiteralPath dist/installer/SOURCE.txt -Encoding utf8
       - name: Upload x64 setup and SHA256 checksum
         uses: actions/upload-artifact@v4

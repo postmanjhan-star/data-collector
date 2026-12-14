@@ -6,6 +6,8 @@ internal sealed partial class MainForm
 {
     private readonly CancellationTokenSource _updateLifetime = new();
     private System.Windows.Forms.Timer? _updateTimer;
+    private UpdateSource? _source;
+    private bool _editingSource;
     private UpdateMode _updateMode;
     private StableRelease? _available, _staged;
     private string _updateText = "尚未檢查。";
@@ -17,6 +19,8 @@ internal sealed partial class MainForm
     private void InitializeUpdates()
     {
         _updateMode = ReleaseUpdater.LoadMode();
+        try { _source = UpdateSource.Load(ReleaseUpdater.SourcePath); }
+        catch (Exception ex) { _updateText = "更新已暫停，請重新設定來源。" + UpdateFailure(ex); }
         _updateTimer = new System.Windows.Forms.Timer { Interval = 15000 + Random.Shared.Next(45000) };
         _updateTimer.Tick += async (_, _) =>
         {
@@ -48,16 +52,17 @@ internal sealed partial class MainForm
 
     private async Task CheckReleaseAsync(bool installRequest)
     {
-        if (_updating || _closingForReal) return;
+        if (_updating || _closingForReal || _editingSource || _source is null) return;
         _updating = true;
         var token = _updateLifetime.Token;
         var previous = _available;
         _staged = null;
         _available = null;
-        SetUpdateStatus("正在檢查 GitHub 穩定版…");
+        SetUpdateStatus("正在檢查更新…");
         try
         {
-            var candidate = await ReleaseUpdater.CheckAsync(token);
+            using var client = new UpdateClient(_source);
+            var candidate = await client.CheckAsync(token);
             if (candidate.Version <= StableRelease.Current)
             {
                 SetUpdateStatus($"已是最新版本。上次檢查 {DateTime.Now:MM/dd HH:mm}。");
@@ -77,7 +82,7 @@ internal sealed partial class MainForm
                     if (_updating && !token.IsCancellationRequested)
                         SetUpdateStatus($"{description}　下載中 {percent}%");
                 });
-                await Task.Run(() => ReleaseUpdater.DownloadAsync(candidate, progress, token), token);
+                await Task.Run(() => ReleaseUpdater.DownloadAsync(client, candidate, progress, token), token);
                 token.ThrowIfCancellationRequested();
                 if (installRequest || _updateMode == UpdateMode.OnExit) _staged = candidate;
                 SetUpdateStatus(description + "。SHA-256 已驗證。");
@@ -89,9 +94,7 @@ internal sealed partial class MainForm
         catch (Exception e)
         {
             if (token.IsCancellationRequested) return;
-            string reason = e is InvalidDataException ? e.Message :
-                e is OperationCanceledException ? "連線逾時。" : "請確認網路、GitHub 連線與磁碟空間。";
-            SetUpdateStatus("未完成更新。"+ reason + " 可稍後重試，收集不受影響。");
+            SetUpdateStatus("未完成更新。" + UpdateFailure(e) + " 可稍後重試，收集不受影響。");
             AppendLog(_updateText);
         }
         finally { _updating = false; UpdateChanged?.Invoke(); }
@@ -105,12 +108,12 @@ internal sealed partial class MainForm
         {
             Text = "軟體更新", StartPosition = FormStartPosition.CenterParent, Font = Font,
             BackColor = Color.White, AutoScaleMode = AutoScaleMode.Dpi, MinimizeBox = false,
-            ClientSize = new Size(590, 400), MinimumSize = new Size(540, 410)
+            ClientSize = new Size(650, 460), MinimumSize = new Size(590, 480)
         };
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22),
-            ColumnCount = 1, RowCount = 7 };
+            ColumnCount = 1, RowCount = 8 };
         dialog.Controls.Add(grid);
-        foreach (int height in new[] { 43, 52, 34, 43, 72, 50, 54 })
+        foreach (int height in new[] { 43, 52, 34, 43, 72, 42, 57, 52 })
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, height));
         Label Line(string text, int row, float size = 10, bool bold = false)
         {
@@ -130,21 +133,28 @@ internal sealed partial class MainForm
         mode.SelectedIndex = (int)_updateMode;
         grid.Controls.Add(mode, 0, 3);
         var hint = Line("", 4, 9.5f);
-        var page = new LinkLabel { Text = "在 GitHub 查看版本說明與安裝檔", Dock = DockStyle.Fill,
+        var page = new LinkLabel { Text = "查看版本說明與安裝檔", Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft, LinkColor = Accent };
         grid.Controls.Add(page, 0, 5);
+        var source = Line("", 7, 9.5f);
+        source.AutoEllipsis = true;
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         grid.Controls.Add(buttons, 0, 6);
         var check = ActionButton("檢查更新", Accent);
         var install = ActionButton("更新並重開", Accent);
+        var configure = ActionButton("設定來源", Muted);
         var close = ActionButton("關閉", Muted);
         close.DialogResult = DialogResult.Cancel;
         dialog.CancelButton = close;
-        buttons.Controls.AddRange(new Control[] { check, install, close });
+        buttons.Controls.AddRange(new Control[] { check, install, configure, close });
         void RefreshView()
         {
             status.Text = _updateText;
-            check.Enabled = !_updating;
+            source.Text = _source?.Label ?? "請先設定公司內網 Gitea 更新來源。";
+            configure.Enabled = !_updating;
+            mode.Enabled = !_updating && _source != null;
+            check.Enabled = !_updating && _source != null;
+            page.Enabled = _source != null;
             install.Visible = supported;
             install.Enabled = !_updating && _available != null && CanMaintainData;
             hint.Text = !supported
@@ -152,11 +162,13 @@ internal sealed partial class MainForm
                 : !CanMaintainData ? "收集或維護中。要立即安裝，請先停止收集、模擬與同步作業。"
                 : _updateMode == UpdateMode.OnExit
                     ? "已開啟自動更新。下載完成後，從系統匣結束才會安裝。按 X 仍會繼續收集。"
-                    : "更新來源為 GitHub 穩定版。下載後核對檔案大小及 SHA-256，安裝前請先儲存設定。";
+                    : "下載後核對檔案大小及 SHA-256，安裝前請先儲存設定。";
         }
         page.LinkClicked += (_, _) =>
         {
-            try { Process.Start(new ProcessStartInfo(_available?.Page ?? $"https://github.com/{StableRelease.Repository}/releases")
+            if (_source == null) return;
+            string url = _source.Releases + (_available == null ? "" : $"/tag/v{_available.Version}");
+            try { Process.Start(new ProcessStartInfo(url)
                     { UseShellExecute = true }); }
             catch (Exception e) { MessageBox.Show(dialog, e.Message, "無法開啟發布頁"); }
         };
@@ -175,6 +187,13 @@ internal sealed partial class MainForm
             _staged = null;
             RefreshView();
             if (next != UpdateMode.Manual) await CheckReleaseAsync(false);
+        };
+        configure.Click += (_, _) =>
+        {
+            if (_updating) return;
+            _editingSource = true;
+            try { ConfigureUpdateSource(dialog); }
+            finally { _editingSource = false; }
         };
         check.Click += async (_, _) => await CheckReleaseAsync(false);
         install.Click += async (_, _) =>

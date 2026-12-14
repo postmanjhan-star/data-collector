@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Net;
-using System.Net.Http;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
@@ -12,11 +10,7 @@ namespace HF811Collector.Desktop;
 // Neither a broker message nor a deployment profile can supply a URL or command.
 internal sealed record StableRelease(Version Version, string Sha256, long Size)
 {
-    internal const string Repository = "postmanjhan-star/data-collector";
     internal const string Asset = "HF811Collector-win-x64-Setup.exe";
-    internal const string Feed = "https://raw.githubusercontent.com/" + Repository + "/stable-updates/updates/stable.json";
-    internal string Page => $"https://github.com/{Repository}/releases/tag/v{Version}";
-    internal string Download => $"https://github.com/{Repository}/releases/download/v{Version}/{Asset}";
     internal static readonly Version Current = new(typeof(StableRelease).Assembly.GetName().Version!.ToString(3));
 
     internal static StableRelease Parse(byte[] data)
@@ -44,8 +38,7 @@ internal static class ReleaseUpdater
     private static string PolicyPath => Path.Combine(Folder, "mode.txt");
     internal static string LastAttempt => Path.Combine(Folder, "last-attempt.txt");
     private static string CachedInstaller => Path.Combine(Folder, StableRelease.Asset);
-    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-        { Timeout = TimeSpan.FromSeconds(30) };
+    internal static string SourcePath => Path.Combine(Folder, "source.json");
 
     internal static bool SupportsInPlace
     {
@@ -79,41 +72,6 @@ internal static class ReleaseUpdater
     {
         Directory.CreateDirectory(Folder);
         AtomicConfigFile.Write(PolicyPath, System.Text.Encoding.ASCII.GetBytes(mode.ToString()));
-    }
-
-    private static async Task<HttpResponseMessage> GetAsync(string url, bool asset, CancellationToken ct)
-    {
-        Uri uri = new(url);
-        for (int hops = 0; hops < 4; hops++)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.ParseAdd("SMT-Data-Collector/" + StableRelease.Current);
-            var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.OK) return response;
-            using (response)
-            {
-                if (asset && (int)response.StatusCode is 301 or 302 or 303 or 307 or 308 &&
-                    response.Headers.Location is { } next && AllowedRedirect(next))
-                {
-                    uri = next;
-                    continue;
-                }
-                throw new HttpRequestException($"GitHub 回應 {(int)response.StatusCode}，請檢查網路或稍後重試。");
-            }
-        }
-        throw new InvalidDataException("下載重新導向次數過多。");
-    }
-
-    internal static bool AllowedRedirect(Uri url) => url.IsAbsoluteUri && url.Scheme == "https" &&
-        url.IsDefaultPort && url.UserInfo == "" && url.IdnHost is "release-assets.githubusercontent.com" or "objects.githubusercontent.com";
-
-    internal static async Task<StableRelease> CheckAsync(CancellationToken ct)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(25));
-        using var response = await GetAsync(StableRelease.Feed, false, timeout.Token).ConfigureAwait(false);
-        await response.Content.LoadIntoBufferAsync(8192, timeout.Token).ConfigureAwait(false);
-        return StableRelease.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false));
     }
 
     private static FileStream OpenVerified(string path, StableRelease release)
@@ -157,7 +115,7 @@ internal static class ReleaseUpdater
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    internal static async Task DownloadAsync(StableRelease release, IProgress<int>? progress, CancellationToken ct)
+    internal static async Task DownloadAsync(UpdateClient client, StableRelease release, IProgress<int>? progress, CancellationToken ct)
     {
         if (!SupportsInPlace || release.Version <= StableRelease.Current) throw new InvalidOperationException("需由 IT 進行安裝。");
         Directory.CreateDirectory(Folder);
@@ -168,7 +126,7 @@ internal static class ReleaseUpdater
         }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        using var response = await GetAsync(release.Download, true, timeout.Token).ConfigureAwait(false);
+        using var response = await client.OpenInstallerAsync(release, timeout.Token).ConfigureAwait(false);
         await using var data = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
         await StageAsync(data, CachedInstaller, release, progress, timeout.Token).ConfigureAwait(false);
     }

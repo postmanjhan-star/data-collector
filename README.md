@@ -4,6 +4,8 @@ Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，透過 TCP �
 
 > 本專案目前已完成 CI 自動測試，**不代表已完成 HF811 實機驗收**。掃描事件的成功上傳也不等於 MES/PCB 過站成功。
 
+> 2.5.1 內網更新請見 [Gitea 部署、同步與通道核准指南](docs/GITEA_UPDATES.md)。
+
 ## 1. 五分鐘試玩：先用模擬器
 
 1. 從 [GitHub Actions 安裝檔](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml) 找到成功的 Windows Build，下載 HF811Collector-win-x64-Setup Artifact，解壓縮後執行 `HF811Collector-win-x64-Setup.exe`。
