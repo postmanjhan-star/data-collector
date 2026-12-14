@@ -68,7 +68,6 @@ internal sealed partial class MainForm
         AutoEllipsis = true
     };
     private readonly Button _syncNow = new() { Text = "立即同步", Enabled = false };
-    private readonly Button _syncTab = NavButton("伺服器同步");
     private Panel? _syncPage;
 
     private Panel BuildSyncPage()

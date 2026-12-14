@@ -37,6 +37,8 @@ internal sealed partial class MainForm
             }
             finally { if (!saved) { _edge = previous; _syncEnabled.Checked = previousSync; } }
             if (!saved) { MessageBox.Show(this, "本機設定未儲存；舊密碼已保留。請由 SODA 重新簽發註冊碼。"); return; }
+            ResetScanFeed();
+            ApplyEnvironmentSettings();
             UpdateButtons();
             RefreshTransportHint();
             AppendLog($"[SODA] 已透過 Enrollment Code 完成自動納管（{dialog.EnrolledEdge.MqttUsername} @ {dialog.EnrolledEdge.MqttHost}:{dialog.EnrolledEdge.MqttPort}）。");
@@ -72,6 +74,11 @@ internal sealed partial class MainForm
             cfg.SyncEnabled = false;
             using var dialog = new EdgeDialog(cfg, false, devicesOnly);
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            if (CollectorEnvironment.Mode(dialog.Options) != CollectorEnvironment.Mode(_edge))
+            {
+                MessageBox.Show(this, "請先至「設定 → 設備與模式」套用使用模式，再設定伺服器連線。", "使用模式未套用");
+                return;
+            }
             var previous = _edge;
             bool previousSync = _syncEnabled.Checked;
             _edge = dialog.Options;
@@ -84,6 +91,8 @@ internal sealed partial class MainForm
             }
             finally { if (!saved) { _edge = previous; _syncEnabled.Checked = previousSync; } }
             if (!saved) return;
+            ResetScanFeed();
+            ApplyEnvironmentSettings();
             MessageBox.Show(this, "已儲存設備設定與 MQTT 帳密。");
             UpdateButtons();
             RefreshTransportHint();

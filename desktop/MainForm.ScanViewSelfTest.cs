@@ -1,0 +1,320 @@
+using System.Drawing;
+using System.Globalization;
+using System.Text;
+using HF811Collector;
+
+namespace HF811Collector.Desktop;
+
+internal sealed partial class MainForm
+{
+    private const string ScanTestUpper = "UPPER-01";
+    private const string ScanTestLower = "LOWER-01";
+    private static readonly string ScanTestLongBarcode = "PCB-LONG-上下-'\"-" + new string('X', 240);
+
+    // This is a UI/storage integration check. It never starts a receiver, opens
+    // a COM/HID device, uploads scans, saves user configuration or uses Clipboard.
+    internal static void RunScanViewSelfTest()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "hf811-scan-view-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            CheckScanViewBehavior(folder);
+            foreach (bool testMode in new[] { false, true })
+                foreach (float scale in new[] { 1f, 1.25f, 1.5f })
+                    CheckScanViewLayouts(folder, testMode, scale);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); }
+            catch (IOException) { /* Windows AV may temporarily hold a SQLite file. */ }
+        }
+    }
+
+    private static CollectorOptions ScanViewTestOptions(string path, bool testMode) => new()
+    {
+        DatabasePath = path,
+        CollectorId = "UI-SELFTEST",
+        DedupWindowMs = 60000,
+        Edge = new EdgeOptions { TestMode = testMode, PrimaryTcpEnabled = false },
+        ScannerProfiles = new()
+        {
+            new() { DeviceId = ScanTestUpper, Role = "top", Transport = "serial", Host = "COM3", BaudRate = 9600 },
+            new() { DeviceId = ScanTestLower, Role = "bottom", Transport = "serial", Host = "COM4", BaudRate = 9600 }
+        }
+    };
+
+    private static void SeedScanViewTestStore(ScanStore store)
+    {
+        store.Save("PCB-SHARED"u8.ToArray(), ScanTestLower, "serial:COM4");
+        store.Save("PCB-SHARED"u8.ToArray(), ScanTestUpper, "serial:COM3");
+        store.Save("PCB-SHARED"u8.ToArray(), ScanTestUpper, "serial:COM3");
+        store.Save("NOREAD"u8.ToArray(), ScanTestLower, "serial:COM4");
+        store.Save(Encoding.UTF8.GetBytes(ScanTestLongBarcode), ScanTestUpper, "serial:COM3");
+        store.Save("PCB-LOWER-0006"u8.ToArray(), ScanTestLower, "serial:COM4");
+        store.Save("PCB-UPPER-0007"u8.ToArray(), ScanTestUpper, "serial:COM3");
+        store.SetDeviceState(ScanTestUpper, "connected");
+        store.SetDeviceState(ScanTestLower, "connected");
+    }
+
+    private static void AttachScanViewTestStore(MainForm form, CollectorOptions options)
+    {
+        options.Validate();
+        form.Apply(options);
+        form._store = new ScanStore(options.DatabasePath, options.DedupWindowMs, options.NoReadValue);
+        SeedScanViewTestStore(form._store);
+        // A lifecycle marker only: there are deliberately no running workers.
+        form._collectorCts = new CancellationTokenSource();
+        form._collectorTask = Task.CompletedTask;
+        form._activeDeviceIds = options.ScannerProfiles.Select(p => p.DeviceId).ToArray();
+        var settings = options.ToCore();
+        form._activeEdgeConfig = settings;
+        form.BeginScanFeed(settings);
+        form.UpdateButtons();
+        form.RefreshCounters();
+    }
+
+    private static void CheckScanViewBehavior(string folder)
+    {
+        using var form = new MainForm(false, layoutTest: true);
+        try
+        {
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            AssertScanView(form._edge is null && !form._simulate.Visible && !form._quickTest.Visible,
+                "Legacy settings must not silently expose test actions");
+
+            var production = ScanViewTestOptions(Path.Combine(folder, "behavior-production.sqlite3"), false);
+            production.SyncEnabled = true;
+            production.ServerUrl = "https://receiver.example/api/v1/collector/scans/batch";
+            AttachScanViewTestStore(form, production);
+            form.SwitchPage(0);
+            form.PerformLayout();
+            Application.DoEvents();
+            AssertScanView(form._environmentBadge.Text == "正式模式" && !form._testTools.Visible &&
+                !form._simulate.Visible && !form._quickTest.Visible && form._stop.Visible && !form._start.Visible,
+                "Production view must show its active mode and a single stop action");
+            AssertScanView(!form._environmentChoice.Enabled && !form._applyEnvironmentButton.Enabled,
+                "Mode changes must be locked while collecting");
+            AssertScanView(form._scanGrid.Rows.Count == 7 && form._shownScans.Count == 7,
+                "Every persisted scan must be visible in the recent list");
+
+            var shown = form._scanGrid.Rows.Cast<DataGridViewRow>().Select(r => (RecentScan)r.Tag!).ToArray();
+            AssertScanView(shown.Select(r => r.EventId).Distinct().Count() == 7 &&
+                shown.Zip(shown.Skip(1), (a, b) => a.Id > b.Id).All(v => v),
+                "Grid rows must preserve scan identities in newest-first order");
+            foreach (DataGridViewRow row in form._scanGrid.Rows)
+            {
+                var scan = (RecentScan)row.Tag!;
+                string role = scan.DeviceId == ScanTestUpper ? "上掃" : "下掃";
+                AssertScanView(row.Cells["Source"].Value?.ToString() == role + " · " + scan.DeviceId &&
+                    row.Cells["Source"].ToolTipText.Contains(scan.SourceAddress, StringComparison.Ordinal),
+                    "Each scan must keep the correct role, device ID and endpoint");
+                AssertScanView(row.Cells["Result"].Value?.ToString() ==
+                    (scan.IsNoRead ? "讀取失敗" : scan.IsDuplicate ? "重複" : "已讀取"),
+                    "Duplicate and NOREAD results must be shown on their own scan rows");
+            }
+            AssertScanView(shown.Count(r => r.Barcode == "PCB-SHARED") == 3 &&
+                shown.Single(r => r.DeviceId == ScanTestLower && r.Barcode == "PCB-SHARED").IsDuplicate == false,
+                "Upper/lower scans of the same barcode must not overwrite each other");
+            AssertScanView(form._latestDeviceControls[ScanTestUpper].Barcode.Text == "PCB-UPPER-0007" &&
+                form._latestDeviceControls[ScanTestLower].Barcode.Text == "PCB-LOWER-0006",
+                "Each scanner must have its own latest barcode summary");
+
+            SelectScanViewTestRow(form, scan => scan.Barcode == ScanTestLongBarcode);
+            AssertScanView(form._selectedBarcode.Text == ScanTestLongBarcode && form._copyBarcode.Enabled,
+                "The selected barcode must remain complete, including long/Unicode content");
+            SelectScanViewTestRow(form, scan => scan.IsNoRead);
+            AssertScanView(form._selectedBarcode.Text.Length == 0 && !form._copyBarcode.Enabled,
+                "NOREAD must not be offered as a valid barcode to copy");
+
+            form._barcodeSearch.Text = "pcb-shared";
+            AssertScanView(form._scanGrid.Rows.Count == 3,
+                "Barcode search must match all occurrences without case sensitivity");
+            form._scanSource.SelectedItem = form._scanSource.Items.Cast<ScanSourceItem>()
+                .Single(s => s.DeviceId == ScanTestLower);
+            AssertScanView(form._scanGrid.Rows.Count == 1 &&
+                ((RecentScan)form._scanGrid.Rows[0].Tag!).DeviceId == ScanTestLower,
+                "Source and barcode filters must combine correctly");
+            form._barcodeSearch.Text = "does-not-exist";
+            AssertScanView(form._scanGrid.Rows.Count == 0 && form._selectedBarcode.Text.Length == 0 &&
+                !form._copyBarcode.Enabled,
+                "An empty filter result must clear stale selected-barcode content");
+            form._barcodeSearch.Clear();
+            form._scanSource.SelectedIndex = 0;
+            AssertScanView(form._scanGrid.Rows.Count == 7, "Clearing filters must restore recent scans");
+
+            CheckScanViewDeliveryEvidence(form, production.ToCore());
+
+            form._followScans.Checked = true;
+            form.RefreshScanFeed();
+            SelectScanViewTestRow(form, scan => scan.Barcode == ScanTestLongBarcode);
+            form.PauseScanDisplay();
+            long[] pausedIds = form._scanGrid.Rows.Cast<DataGridViewRow>().Select(r => ((RecentScan)r.Tag!).Id).ToArray();
+            string oldUpper = form._latestDeviceControls[ScanTestUpper].Barcode.Text;
+            form._store!.Save("PCB-AFTER-PAUSE"u8.ToArray(), ScanTestUpper, "serial:COM3");
+            form.RefreshCounters();
+            AssertScanView(!form._followScans.Checked && form._store.RecentScans(1).Single().Barcode == "PCB-AFTER-PAUSE" &&
+                form._recentScans.Count == 8 &&
+                form._scanGrid.Rows.Cast<DataGridViewRow>().Select(r => ((RecentScan)r.Tag!).Id).SequenceEqual(pausedIds),
+                "Pausing the display must preserve the grid while collection still stores new scans");
+            AssertScanView(form._selectedBarcode.Text == ScanTestLongBarcode &&
+                form._latestDeviceControls[ScanTestUpper].Barcode.Text == oldUpper,
+                "A paused display must not replace the operator's selected or latest-summary barcode");
+
+            // The task is already complete, so this exercises the real stop cleanup
+            // synchronously without waiting on network/hardware or an async worker.
+            form.StopCollectorAsync().GetAwaiter().GetResult();
+            AssertScanView(form._collectorCts is null && form._store is null && form._start.Visible && !form._stop.Visible &&
+                form._scanGrid.Rows.Count == 7 && form._scanScope.Text.Contains("已停止", StringComparison.Ordinal),
+                "Stopping collection must keep the last displayed scans available to inspect");
+            form._followScans.Checked = true;
+            AssertScanView(form._scanGrid.Rows.Count == 8 &&
+                ((RecentScan)form._scanGrid.Rows[0].Tag!).Barcode == "PCB-AFTER-PAUSE" &&
+                form._latestDeviceControls[ScanTestUpper].Barcode.Text == "PCB-AFTER-PAUSE" &&
+                form._selectedBarcode.Text == "PCB-AFTER-PAUSE",
+                "Resuming after stop must update the grid and per-device summary from the final snapshot");
+
+            var testing = ScanViewTestOptions(Path.Combine(folder, "behavior-test.sqlite3"), true);
+            form.Apply(testing);
+            form.UpdateButtons();
+            AssertScanView(form._scanGrid.Rows.Count == 0 && form._recentScans.Count == 0 &&
+                form._shownScans.Count == 0 && form._latestByDevice.Count == 0 &&
+                form._selectedBarcode.Text.Length == 0 && form._scanSettingsSnapshot is null,
+                "Applying another environment must clear the previous environment's display snapshot");
+            AssertScanView(form._environmentBadge.Text == "測試模式" && form._testTools.Visible &&
+                form._simulate.Visible && form._quickTest.Visible,
+                "Test mode must explicitly show its test-only tools");
+            form._environmentChoice.SelectedItem = form._environmentChoice.Items.Cast<EnvironmentChoice>()
+                .Single(c => c.Mode == CollectorEnvironmentMode.Production);
+            AssertScanView(form._environmentBadge.Text == "測試模式" && form._simulate.Visible && form._edge!.TestMode,
+                "An unapplied mode dropdown must not change the active UI or environment");
+            form.Apply(production);
+            form.UpdateButtons();
+            AssertScanView(form._environmentBadge.Text == "正式模式" && !form._testTools.Visible && !form._simulate.Visible,
+                "Applying production mode must remove the test-only controls again");
+        }
+        finally { DisposeScanViewTestResources(form); }
+    }
+
+    private static void CheckScanViewDeliveryEvidence(MainForm form, Settings httpSettings)
+    {
+        var store = form._store!;
+        var saved = store.RecentScans();
+        string ackedId = saved.Single(s => s.DeviceId == ScanTestUpper && s.Barcode == "PCB-SHARED" && !s.IsDuplicate).EventId;
+        string rejectedId = saved.Single(s => s.IsDuplicate).EventId;
+        string retryId = saved.Single(s => s.DeviceId == ScanTestLower && s.Barcode == "PCB-SHARED").EventId;
+        string mqttId = saved.Single(s => s.Barcode == ScanTestLongBarcode).EventId;
+        var submitted = store.PendingBatch(20).Where(s => new[] { ackedId, rejectedId, retryId }.Contains(s.EventId)).ToList();
+        store.AcceptReceipt(submitted, new UploadReceipt(new() { ackedId }, new() { new UploadRejected(rejectedId, "fixture rejection") }));
+        store.MarkMqttDelivered(mqttId);
+        form.RefreshScanFeed();
+        var rows = store.RecentScans();
+        var acked = rows.Single(s => s.EventId == ackedId);
+        var rejected = rows.Single(s => s.EventId == rejectedId);
+        var retry = rows.Single(s => s.EventId == retryId);
+        var mqtt = rows.Single(s => s.EventId == mqttId);
+        var pending = rows.Single(s => s.Barcode == "PCB-UPPER-0007");
+        AssertScanView(ScanDeliveryLabel(acked, httpSettings) == "已存本機 · 伺服器已確認" &&
+            ScanDeliveryLabel(rejected, httpSettings) == "已存本機 · 伺服器拒收" &&
+            ScanDeliveryLabel(retry, httpSettings) == "已存本機 · 待重試" &&
+            ScanDeliveryLabel(pending, httpSettings) == "已存本機 · 待同步",
+            "The scan view must distinguish confirmed, rejected, retrying and pending server receipts");
+        var rejectedGridRow = form._scanGrid.Rows.Cast<DataGridViewRow>()
+            .Single(r => ((RecentScan)r.Tag!).EventId == rejectedId);
+        AssertScanView(rejectedGridRow.Cells["Delivery"].Value?.ToString() == "已存本機 · 伺服器拒收" &&
+            rejectedGridRow.Cells["Delivery"].ToolTipText == "fixture rejection",
+            "A receipt rejection and its reason must reach the actual scan grid");
+
+        var legacyMqtt = new Settings { EdgeConfiguration = new EdgeOptions { MqttEnabled = true, ManagedMqtt = false } };
+        var managedMqtt = new Settings { EdgeConfiguration = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true } };
+        AssertScanView(ScanDeliveryLabel(mqtt, legacyMqtt) == "已存本機 · Broker 已收" &&
+            ScanDeliveryLabel(mqtt, managedMqtt) == "已存本機 · SODA 已確認" &&
+            ScanDeliveryLabel(acked, legacyMqtt) == "已存本機 · 待確認" &&
+            ScanDeliveryLabel(acked, managedMqtt) == "已存本機 · 待確認",
+            "Broker PUBACK, SODA confirmation and a different transport's receipt must remain distinct");
+        var localOnly = new Settings();
+        AssertScanView(ScanDeliveryLabel(pending, localOnly) == "已存本機 · 未啟用同步" &&
+            ScanDeliveryLabel(acked, localOnly) == "已存本機 · 已有伺服器回執" &&
+            ScanDeliveryLabel(rejected, localOnly) == "已存本機 · 曾被伺服器拒收" &&
+            ScanDeliveryLabel(mqtt, localOnly) == "已存本機 · 已有傳送回執",
+            "Disabling synchronization must preserve historical receipt evidence without inventing new confirmation");
+    }
+
+    private static void CheckScanViewLayouts(string folder, bool testMode, float scale)
+    {
+        using var form = new MainForm(false, layoutTest: true);
+        try
+        {
+            string mode = testMode ? "test" : "production";
+            int percent = (int)Math.Round(scale * 100);
+            var options = ScanViewTestOptions(Path.Combine(folder, $"layout-{mode}-{percent}.sqlite3"), testMode);
+            form.ShowInTaskbar = false;
+            form.Show();
+            AttachScanViewTestStore(form, options);
+            form.SwitchPage(0);
+            Application.DoEvents();
+            if (scale != 1f) form.Scale(new SizeF(scale, scale));
+            foreach (var logical in new[] { new Size(1100, 740), new Size(900, 620), new Size(820, 600) })
+            {
+                // Manual Control.Scale exercises larger control/text footprints on
+                // a 96-DPI CI worker. It does not claim a real OS per-monitor DPI switch.
+                form.Size = new Size((int)Math.Round(logical.Width * scale), (int)Math.Round(logical.Height * scale));
+                form.PerformLayout();
+                form._scanLayout!.PerformLayout();
+                Application.DoEvents();
+                AssertScanView(form._scanGrid.Visible && form._scanGrid.DisplayedRowCount(false) >= 3,
+                    $"Barcode list must show at least three whole rows: {mode}, {logical.Width}x{logical.Height}, scale {percent}%");
+                var page = form._overviewPage!;
+                var gridBounds = new Rectangle(page.PointToClient(form._scanGrid.PointToScreen(Point.Empty)), form._scanGrid.Size);
+                AssertScanView(page.ClientRectangle.Contains(gridBounds) && !page.AutoScroll,
+                    $"Barcode list must remain within the first screen: {mode}, scale {percent}%");
+                AssertScanView(form._selectedBarcode.Visible && form._testTools.Visible == testMode,
+                    $"The full barcode and correct mode controls must remain visible: {mode}, scale {percent}%");
+                form.AssertTextFits("AppHeading", "AppSubtitle");
+                string? output = Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT");
+                if (string.IsNullOrWhiteSpace(output)) continue;
+                Directory.CreateDirectory(output);
+                using var bitmap = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+                bitmap.Save(Path.Combine(output, $"scan-{mode}-{logical.Width}x{logical.Height}-scale{percent}.png"),
+                    System.Drawing.Imaging.ImageFormat.Png);
+                File.AppendAllText(Path.Combine(output, "scan-view-layout.txt"),
+                    string.Format(CultureInfo.InvariantCulture,
+                        "{0} logical={1}x{2} manual_scale={3}% actual={4}x{5} grid={6}x{7} whole_rows={8}{9}",
+                        mode, logical.Width, logical.Height, percent, form.Width, form.Height,
+                        form._scanGrid.Width, form._scanGrid.Height, form._scanGrid.DisplayedRowCount(false), Environment.NewLine));
+            }
+        }
+        finally { DisposeScanViewTestResources(form); }
+    }
+
+    private static void SelectScanViewTestRow(MainForm form, Func<RecentScan, bool> predicate)
+    {
+        var row = form._scanGrid.Rows.Cast<DataGridViewRow>().Single(r => predicate((RecentScan)r.Tag!));
+        form._scanGrid.CurrentCell = row.Cells["Barcode"];
+        form.ShowSelectedScan();
+    }
+
+    private static void DisposeScanViewTestResources(MainForm form)
+    {
+        form.Hide();
+        form._collectorCts?.Cancel();
+        form._collectorCts?.Dispose();
+        form._collectorCts = null;
+        form._collectorTask = null;
+        form._store?.Dispose();
+        form._store = null;
+        form._activeEdgeConfig = null;
+        form._timer.Stop();
+        form._timer.Dispose();
+        form._tray.Visible = false;
+        form._tray.Dispose();
+    }
+
+    private static void AssertScanView(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}

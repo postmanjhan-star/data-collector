@@ -1,20 +1,23 @@
-# HF811 Collector — 使用手冊（v1.5）
+# SMT Data Collector — 使用手冊（2.6.0 候選版）
 
-Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，透過 TCP 接收 Honeywell HF811 的條碼，**先存本機 SQLite**，可再經 HTTPS 自動同步到公司的 **Python FastAPI 或 PHP** 伺服器。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
+Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、COM 與 USB HID 掃描設備。2.6.0 候選版以**每筆條碼、設備來源及資料狀態**為主畫面，依使用者設定顯示正式或測試模式。資料先存本機 SQLite，可依設定經 HTTPS 或 MQTT 同步。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
 
-> 本專案目前已完成 CI 自動測試，**不代表已完成 HF811 實機驗收**。掃描事件的成功上傳也不等於 MES/PCB 過站成功。
+> 2.6.0 候選版文件撰寫時，Windows CI 尚待執行，尚未完成實體掃描器驗收；請核對對應分支／commit 的 CI 結果與安裝檔。掃描事件的成功上傳不等於 MES/PCB 過站成功。
 
-> 2.5.1 內網更新請見 [Gitea 部署、同步與通道核准指南](docs/GITEA_UPDATES.md)。
+> 新畫面、模式規則與驗收項目：[2.6.0 操作畫面說明](docs/DC_2_6_0_OPERATOR_UI.md)。既有更新功能保留，內網更新請見 [Gitea 部署、同步與通道核准指南](docs/GITEA_UPDATES.md)。
 
 ## 1. 五分鐘試玩：先用模擬器
 
-1. 從 [GitHub Actions 安裝檔](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml) 找到成功的 Windows Build，下載 HF811Collector-win-x64-Setup Artifact，解壓縮後執行 `HF811Collector-win-x64-Setup.exe`。
-2. 選擇 **僅目前使用者**（通常不需管理員）或 **所有使用者**（需要 UAC 管理員權限）；從開始選單開啟 **HF811 Collector**。
-3. 在「設備設定」確認：`Mode=connect`、`Host=127.0.0.1`、`Port=55256`、`Framing=lf`，然後按 **儲存設定**。
-4. 先按 **模擬掃描**，再按 **啟動收集**。概覽頁的總筆數、有效、重複、NOREAD 應開始變動；可切換「運作日誌」查看詳情。
-5. 點視窗右上角 **X** 只會隱藏至系統匣，背景繼續收碼；系統匣右鍵選 **結束程式** 才會退出。
+1. 待 [GitHub Actions 安裝檔](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml) 中 `codex/barcode-first-ui` 分支對應的 Windows Build 成功後，下載 `HF811Collector-win-x64-Setup` Artifact，解壓縮並執行 `HF811Collector-win-x64-Setup.exe`；可用隨附 `SOURCE.txt` 核對來源 commit。
+2. 選擇 **僅目前使用者**（通常不需管理員）或 **所有使用者**（需要 UAC 管理員權限），從開始選單開啟 **HF811 Collector**。首次啟動若出現快速設定精靈，可按 **取消**，再依下列流程試玩。
+3. 開啟右上角 **設定 ▾ → 設備與模式**，在「使用模式」選 **測試模式**，按 **套用模式**。若收集或模擬器正在運作，請先停止兩者。
+4. 按 **← 返回掃描清單**，再按測試工具列的 **準備離線測試**。確認後選擇單掃或上下雙掃；程式會建立獨立測試草稿、停用上傳，並**自動返回設備與模式頁**。
+5. 在該頁按 **儲存設定**，再按 **← 返回掃描清單**。依序按 **模擬掃描 → 啟動收集**，即可查看實際模擬條碼，以及「已讀取／重複／讀取失敗」各筆結果；雙掃會顯示上掃、下掃與不同設備代號。
+6. 點選一筆會暫停畫面更新，方便查看下方完整條碼、按 **複製條碼** 或雙擊開啟詳情。按 **回到最新** 恢復更新。這只暫停畫面，背景仍持續收集與儲存。
 
-**注意：** `127.0.0.1` 是目前筆電自己，不是 HF811 真實 IP。若未啟動模擬器就啟動 Collector，看到 `127.0.0.1:55256 Connection refused`，代表本機此 Port 沒有模擬服務在監聽。
+**測試模式可以連接測試伺服器。** 上述「準備離線測試」才會建立停用 HTTP／MQTT 的離線設定；已註冊的 SODA 測試模式仍可上傳至測試環境。主畫面清單與搜尋限定最近 200 筆，完整紀錄保存在各自的本機資料庫。
+
+`127.0.0.1` 是目前筆電自己；本機模擬器未啟動時，`127.0.0.1:55256 Connection refused` 表示該 Port 沒有模擬服務。視窗右上角 **X** 只會隱藏至系統匣，背景繼續收碼；系統匣右鍵選 **結束程式** 才會退出。
 
 ## 2. 設定真實 HF811
 
