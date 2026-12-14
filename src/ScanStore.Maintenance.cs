@@ -5,10 +5,14 @@ namespace HF811Collector;
 public sealed partial class ScanStore
 {
     // Local history only: preserve schema, sequence, configuration and server records.
-    public long ClearScanHistory()
+    public long ClearScanHistory(bool discardPendingManagedTestData = false)
     {
         lock (_gate)
         {
+            bool explicitTestPurge = discardPendingManagedTestData &&
+                _db.DataSource.EndsWith("-test.sqlite3", StringComparison.OrdinalIgnoreCase);
+            if (HasPendingManagedReceipts() && !explicitTestPurge)
+                throw new InvalidOperationException("SODA 或 NAS 尚有必要收件確認未完成；請先完成同步或備份，不能清除這些事件。");
             using var tx = _db.BeginTransaction();
             using var count = _db.CreateCommand();
             count.Transaction = tx;
@@ -16,7 +20,7 @@ public sealed partial class ScanStore
             long total = Convert.ToInt64(count.ExecuteScalar());
             using var delete = _db.CreateCommand();
             delete.Transaction = tx;
-            delete.CommandText = "DELETE FROM mqtt_delivered; DELETE FROM scans";
+            delete.CommandText = "DELETE FROM managed_receipts; DELETE FROM managed_outbox; DELETE FROM mqtt_delivered; DELETE FROM scans";
             delete.ExecuteNonQuery();
             tx.Commit();
             _recent.Clear();

@@ -86,6 +86,8 @@ internal sealed partial class MainForm
         menu.Items.Add("伺服器同步", null, (_, _) => SwitchPage(3));
         menu.Items.Add("運作日誌", null, (_, _) => SwitchPage(2));
         menu.Items.Add("設備狀態與統計", null, (_, _) => ShowDeviceMonitor());
+        var smtImport = menu.Items.Add("匯入舊 SMT 設備設定", null, (_, _) => ImportSmtIni());
+        smtImport.Name = "ImportSmtIniAction";
         menu.Items.Add(new ToolStripSeparator());
         var updates = menu.Items.Add("軟體更新", null, (_, _) => ShowUpdateCenter());
         updates.Name = "UpdateCenterAction";

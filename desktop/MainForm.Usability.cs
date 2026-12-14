@@ -113,6 +113,8 @@ internal sealed partial class MainForm
             var menu = form._settingsMenuButton.ContextMenuStrip;
             if (menu is null || menu.Items.Find("UpdateCenterAction", false).Length != 1)
                 throw new InvalidOperationException("Update center missing from settings menu");
+            if (menu.Items.Find("ImportSmtIniAction", false).Length != 1)
+                throw new InvalidOperationException("SMT INI import missing from settings menu");
             form.SwitchPage(1);
             var save = form.Controls.Find("SaveDevicesAction", true).Single();
             if (save.Parent is not TableLayoutPanel devices || devices.GetRow(save) != 0)

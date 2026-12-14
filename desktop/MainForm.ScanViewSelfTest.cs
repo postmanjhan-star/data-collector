@@ -234,6 +234,14 @@ internal sealed partial class MainForm
             ScanDeliveryLabel(acked, legacyMqtt) == "已存本機 · 待確認" &&
             ScanDeliveryLabel(acked, managedMqtt) == "已存本機 · 待確認",
             "Broker PUBACK, SODA confirmation and a different transport's receipt must remain distinct");
+        var nasPending = mqtt with { NasRequired = true, NasDelivered = false };
+        var nasComplete = nasPending with { NasDelivered = true };
+        var nasOnly = pending with { NasRequired = true, NasDelivered = true };
+        AssertScanView(ScanDeliveryLabel(nasPending, managedMqtt) == "已存本機 · SODA 已收 · NAS 待確認" &&
+            ScanDeliveryLabel(nasComplete, managedMqtt) == "已存本機 · SODA 已收 · NAS 已收" &&
+            ScanDeliveryLabel(nasOnly, managedMqtt) == "已存本機 · SODA 待確認 · NAS 已收" &&
+            ScanDeliveryLabel(nasPending, new Settings()).Contains("NAS 待確認（同步停用）"),
+            "Independent NAS/SODA receipts or pending evidence after disabling sync were lost");
         var localOnly = new Settings();
         AssertScanView(ScanDeliveryLabel(pending, localOnly) == "已存本機 · 未啟用同步" &&
             ScanDeliveryLabel(acked, localOnly) == "已存本機 · 已有伺服器回執" &&

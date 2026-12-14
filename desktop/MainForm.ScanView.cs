@@ -361,9 +361,17 @@ internal sealed partial class MainForm
     internal static string ScanDeliveryLabel(RecentScan scan, Settings? settings)
     {
         if (settings is { UsesEdge: true } && settings.Edge.MqttEnabled)
+        {
+            if (settings.Edge.IsManaged && scan.NasRequired)
+                return "已存本機 · " + (scan.MqttDelivered ? "SODA 已收" : "SODA 待確認") + " · " +
+                    (scan.NasDelivered ? "NAS 已收" : "NAS 待確認");
             return scan.MqttDelivered
                 ? settings.Edge.IsManaged ? "已存本機 · SODA 已確認" : "已存本機 · Broker 已收"
                 : "已存本機 · 待確認";
+        }
+        if (scan.NasRequired)
+            return "已存本機 · " + (scan.MqttDelivered ? "SODA 已有回執" : "SODA 待確認") + " · " +
+                (scan.NasDelivered ? "NAS 已有回執" : "NAS 待確認（同步停用）");
         if (settings?.SyncEnabled == true)
             return scan.SyncStatus switch
             {

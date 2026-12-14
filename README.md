@@ -1,14 +1,16 @@
-# SMT Data Collector — 使用手冊（2.6.0 候選版）
+# SMT Data Collector — 使用手冊（2.7.0 候選版）
 
-Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、COM 與 USB HID 掃描設備。2.6.0 候選版以**每筆條碼、設備來源及資料狀態**為主畫面，依使用者設定顯示正式或測試模式。資料先存本機 SQLite，可依設定經 HTTPS 或 MQTT 同步。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
+Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、COM 與 USB HID 掃描設備。主畫面以**每筆條碼、設備來源及資料狀態**呈現，依使用者設定顯示正式或測試模式。資料先存本機 SQLite，可依設定經 HTTPS 或 MQTT 同步。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
 
-> 2.6.0 候選版已通過 [Windows CI #86](https://github.com/postmanjhan-star/data-collector/actions/runs/49234045767)：Core／GUI selftest、接收端同步、兩種安裝範圍與版面可見範圍檢查。安裝檔來源為 `3b3f974c5029356f73867e3fafc17d5c97693518`。實體掃描器與原生 Windows 高 DPI 操作仍待驗收。掃描事件的成功上傳不等於 MES/PCB 過站成功。
+> **2.7.0 新增舊 SMT INI 匯入與 SODA／NAS 獨立收件確認。** 由「設定 → 匯入舊 SMT 設備設定」建立新的離線測試設定；managed MQTT 可明確啟用 NAS receipt，NAS 離線時仍持續傳送其他事件到 SODA。詳細範圍與操作見 [SMT 整合說明](docs/SMT_INTEGRATION.md)。這些是原始掃描的持久收件功能，MES 頭站綁定、過站及扣料仍需對應的業務服務處理。
+
+> 2.7.0 跨程式庫驗證由 SODA 的 `SMT Collector NAS Integration` workflow 固定 Collector commit 執行真 EMQX、SODA 與 NAS 測試，通過後建立 Windows 候選安裝檔。請核對該次 run 的結果與安裝包內 `TESTED_REVISIONS.json`，勿以先前版本的 CI 結果代替。實體掃描器、Synology 實機與正式 MES 業務仍待驗收。
 
 > 新畫面、模式規則與驗收項目：[2.6.0 操作畫面說明](docs/DC_2_6_0_OPERATOR_UI.md)。既有更新功能保留，內網更新請見 [Gitea 部署、同步與通道核准指南](docs/GITEA_UPDATES.md)。
 
 ## 1. 五分鐘試玩：先用模擬器
 
-1. 下載 [2.6.0 候選版安裝檔](https://github.com/postmanjhan-star/data-collector/actions/runs/49234045767/artifacts/16725204608)，解壓縮並執行 `HF811Collector-win-x64-Setup.exe`；可用隨附 `SOURCE.txt` 核對來源 commit，以 `SHA256SUMS.txt` 核對檔案。GitHub Artifact 下載需登入，之後的版本可由 [Windows Build](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml) 取得。
+1. 下載對應版本且 CI 已通過的候選安裝檔，解壓縮並執行 `HF811Collector-win-x64-Setup.exe`；以隨附的來源版本檔與 `SHA256SUMS.txt` 核對 commit 及檔案。2.7.0 跨程式庫候選安裝包由上述 SODA workflow 提供，下載需具有 SODA 存取權；一般建置可查看 [Windows Build](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml)。歷史 [2.6.0 安裝包](https://github.com/postmanjhan-star/data-collector/actions/runs/49234045767/artifacts/16725204608) 不含本次 NAS 功能。
 2. 選擇 **僅目前使用者**（通常不需管理員）或 **所有使用者**（需要 UAC 管理員權限），從開始選單開啟 **HF811 Collector**。首次啟動若出現快速設定精靈，可按 **取消**，再依下列流程試玩。
 3. 開啟右上角 **設定 ▾ → 設備與模式**，在「使用模式」選 **測試模式**，按 **套用模式**。若收集或模擬器正在運作，請先停止兩者。
 4. 按 **← 返回掃描清單**，再按測試工具列的 **準備離線測試**。確認後選擇單掃或上下雙掃；程式會建立獨立測試草稿、停用上傳，並**自動返回設備與模式頁**。

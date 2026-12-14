@@ -45,12 +45,19 @@ public static class ManagedProtocol
         schema_version=3, installation_id=id, collector_id=cfg.CollectorId, environment=EnvironmentOf(cfg), scan
     });
     public static bool MatchesAck(string json, string id, string environment, string eventId, string hash)
+        => MatchesReceipt(json, id, environment, eventId, hash, "soda");
+    public static bool MatchesNasReceipt(string json, string id, string environment, string eventId, string hash)
+        => MatchesReceipt(json, id, environment, eventId, hash, "nas");
+    private static bool MatchesReceipt(string json, string id, string environment, string eventId, string hash, string consumerId)
     {
         if (json.Length > 4096) return false;
         try
         {
             using var doc = JsonDocument.Parse(json);
             var r = doc.RootElement;
+            bool hasConsumer = r.TryGetProperty("consumer_id", out var consumer);
+            if (consumerId == "nas" ? !hasConsumer || consumer.GetString() != "nas"
+                : hasConsumer && consumer.GetString() != "soda") return false;
             return r.GetProperty("schema_version").GetInt32() == 3
                 && r.GetProperty("installation_id").GetString() == id
                 && r.GetProperty("environment").GetString() == environment
@@ -124,25 +131,71 @@ public static partial class MqttTransport
     public static ManagedLinkStatus ManagedStatus => System.Threading.Volatile.Read(ref _managedStatus);
     public static void ResetManagedStatus() => System.Threading.Volatile.Write(ref _managedStatus, new ManagedLinkStatus("stopped", null));
     static void SetManagedStatus(string phase, bool ack = false) => System.Threading.Volatile.Write(ref _managedStatus, new ManagedLinkStatus(phase, ack ? DateTimeOffset.UtcNow : ManagedStatus.LastAckUtc));
-    static async Task RunManagedAsync(Settings cfg, ScanStore store, CancellationToken token)
+    static Task RunManagedAsync(Settings cfg, ScanStore store, CancellationToken token) =>
+        RunManagedCoreAsync(cfg, store, ManagedIdentity.LoadOrCreate(), token);
+
+    // The option override is internal and used only by the guarded, loopback CI harness.
+    // Production configuration always reaches Options(cfg), including TLS and DPAPI.
+    internal static async Task RunManagedCoreAsync(Settings cfg, ScanStore store, string id,
+        CancellationToken token, MqttClientOptions? testOptions = null)
     {
-        string id = ManagedIdentity.LoadOrCreate(), env = ManagedProtocol.EnvironmentOf(cfg), root = ManagedProtocol.Root(cfg,id);
+        if (testOptions is not null && (!cfg.Edge.TestMode ||
+            !(string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidOperationException("Injected MQTT connections are restricted to the test CI harness");
+        string env = ManagedProtocol.EnvironmentOf(cfg), root = ManagedProtocol.Root(cfg,id);
         int failures = 0;
+        // Preserve the cooldown across reconnects: a broker may disconnect a client
+        // for an unauthorized NAS subscription while the legacy SODA ACL is valid.
+        DateTimeOffset nextNasSubscribe = DateTimeOffset.MinValue;
+        store.PrepareManagedDeliveries(cfg, id);
         ResetManagedStatus();
         while (!token.IsCancellationRequested)
         {
             SetManagedStatus("connecting");
             using var client = new MQTTnet.MqttFactory().CreateMqttClient();
+            bool nasSubscribed = false;
+            async Task SubscribeNasIfNeeded(CancellationToken subscriptionToken)
+            {
+                if (nasSubscribed || DateTimeOffset.UtcNow < nextNasSubscribe ||
+                    (!cfg.Edge.RequireNasReceipt && store.NasReceiptCounts().Pending == 0)) return;
+                nextNasSubscribe = DateTimeOffset.UtcNow.AddSeconds(30);
+                var subscription = await client.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
+                    .WithTopicFilter(f => f.WithTopic(root+"/receipts/nas")
+                        .WithQualityOfServiceLevel(MQTTnet.Protocol.MqttQualityOfServiceLevel.AtLeastOnce)).Build(), subscriptionToken);
+                nasSubscribed = subscription.Items.Count == 1 && (int)subscription.Items.Single().ResultCode == 1;
+                if (!nasSubscribed) AppLog.WriteLine("[NAS] Receipt subscription denied; NAS pending retained, SODA ingestion continues.");
+            }
+            Task OnReceipt(MqttApplicationMessageReceivedEventArgs args)
+            {
+                var message = args.ApplicationMessage;
+                string? consumer = message.Topic == root + "/ack" ? "soda"
+                    : message.Topic == root + "/receipts/nas" ? "nas" : null;
+                if (consumer is null || message.Retain || (int)message.QualityOfServiceLevel != 1 || message.PayloadSegment.Count > 4096)
+                    return Task.CompletedTask;
+                try
+                {
+                    if (store.AcceptManagedReceipt(Encoding.UTF8.GetString(message.PayloadSegment.AsSpan()), consumer, id, env)
+                        && consumer == "soda") SetManagedStatus("ready", true);
+                }
+                catch (Microsoft.Data.Sqlite.SqliteException)
+                { AppLog.WriteLine("[MQTT] Receipt could not be persisted; event remains pending."); }
+                return Task.CompletedTask;
+            }
+            client.ApplicationMessageReceivedAsync += OnReceipt;
             try
             {
                 using (var connect = CancellationTokenSource.CreateLinkedTokenSource(token))
                 {
                     connect.CancelAfter(TimeSpan.FromSeconds(15));
-                    var result = await client.ConnectAsync(Options(cfg), connect.Token);
+                    var result = await client.ConnectAsync(testOptions ?? Options(cfg), connect.Token);
                     if ((int)result.ResultCode != 0) throw new IOException("Managed MQTT connect rejected");
-                    var sub = await client.SubscribeAsync(new MQTTnet.Client.MqttClientSubscribeOptionsBuilder()
-                        .WithTopicFilter(f => f.WithTopic(root+"/ack").WithQualityOfServiceLevel(MQTTnet.Protocol.MqttQualityOfServiceLevel.AtLeastOnce)).Build(), connect.Token);
-                    if (sub.Items.Count != 1 || sub.Items.Any(x => (int)x.ResultCode != 1)) throw new IOException("Managed ACK subscription denied");
+                    var subscriptions = new MqttClientSubscribeOptionsBuilder()
+                        .WithTopicFilter(f => f.WithTopic(root+"/ack").WithQualityOfServiceLevel(MQTTnet.Protocol.MqttQualityOfServiceLevel.AtLeastOnce));
+                    var sub = await client.SubscribeAsync(subscriptions.Build(), connect.Token);
+                    if (sub.Items.Count != 1 || sub.Items.Any(x => (int)x.ResultCode != 1))
+                        throw new IOException("Managed receipt subscription denied");
+                    await SubscribeNasIfNeeded(connect.Token);
                     await PublishAsync(client,root+"/status","online",true,connect.Token);
                     await PublishAsync(client,root+"/inventory",ManagedProtocol.Inventory(cfg,id),true,connect.Token);
                 }
@@ -151,8 +204,10 @@ public static partial class MqttTransport
                 DateTimeOffset nextHeartbeat=DateTimeOffset.MinValue;
                 while (!token.IsCancellationRequested && client.IsConnected)
                 {
+                    store.PrepareManagedDeliveries(cfg, id);
                     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                    await SubscribeNasIfNeeded(timeout.Token);
                     if (DateTimeOffset.UtcNow >= nextHeartbeat)
                     {
                         var counts=store.MqttCounts();
@@ -161,32 +216,16 @@ public static partial class MqttTransport
                         await PublishAsync(client,root+"/heartbeat",heartbeat,false,timeout.Token);
                         nextHeartbeat=DateTimeOffset.UtcNow.AddSeconds(30);
                     }
-                    var scan=store.PendingMqttBatch(1).FirstOrDefault();
-                    if (scan is not null)
+                    foreach (var delivery in store.DueManagedDeliveries())
                     {
-                        string payload=ManagedProtocol.Scan(cfg,id,scan), hash=ManagedProtocol.Hash(payload);
-                        var receipt=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                        Task OnAck(MqttApplicationMessageReceivedEventArgs args)
-                        {
-                            var msg=args.ApplicationMessage;
-                            if (msg.Topic==root+"/ack" && !msg.Retain && (int)msg.QualityOfServiceLevel==1 && msg.PayloadSegment.Count<=4096
-                                && ManagedProtocol.MatchesAck(Encoding.UTF8.GetString(msg.PayloadSegment.AsSpan()),id,env,scan.EventId,hash))
-                                receipt.TrySetResult(true);
-                            return Task.CompletedTask;
-                        }
-                        client.ApplicationMessageReceivedAsync += OnAck;
-                        try
-                        {
-                            await PublishAsync(client,root+"/scan",payload,false,timeout.Token);
-                            SetManagedStatus("waiting_ack");
-                            await receipt.Task.WaitAsync(timeout.Token);
-                            store.MarkMqttDelivered(scan.EventId); // Only after correlated SODA durable receipt.
-                            SetManagedStatus("ready", true);
-                        }
-                        finally { client.ApplicationMessageReceivedAsync -= OnAck; }
+                        // Schedule before publishing, so crash/reconnect cannot mutate or
+                        // drop an event. PUBACK never completes either consumer receipt.
+                        store.RecordManagedAttempt(delivery.EventId);
+                        await PublishAsync(client,root+"/scan",delivery.Payload,false,timeout.Token);
                     }
+                    if (store.MqttCounts().Pending > 0) SetManagedStatus("waiting_ack");
                     failures=0;
-                    await Task.Delay(250,token);
+                    await Task.Delay(100,token);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) {}
@@ -203,6 +242,7 @@ public static partial class MqttTransport
                     }
                     catch {}
                 }
+                client.ApplicationMessageReceivedAsync -= OnReceipt;
             }
             if (!token.IsCancellationRequested) { SetManagedStatus("retry"); await Task.Delay(TimeSpan.FromSeconds(Math.Min(60,1<<failures)),token); }
             else SetManagedStatus("stopped");

@@ -124,6 +124,9 @@ internal sealed partial class MainForm
         _overviewSyncDetail.Text = cfg.Edge.IsManaged
             ? $"SODA 入庫確認 {counts.Delivered:N0} / 待確認 {counts.Pending:N0}"
             : $"Broker 確認 {counts.Delivered:N0} / 待傳 {counts.Pending:N0}（非入庫）";
+        var nas = _store.NasReceiptCounts();
+        if (cfg.Edge.IsManaged && nas.Required > 0)
+            _overviewSyncDetail.Text += $" · NAS 已收 {nas.Committed:N0} / 待確認 {nas.Pending:N0}";
         _syncStatusText.Text = _overviewSync.Text;
         _syncLastSuccess.Text = cfg.Edge.IsManaged
             ? "最近 SODA ACK：" + (link.LastAckUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "尚未收到")

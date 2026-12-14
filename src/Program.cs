@@ -240,6 +240,7 @@ public sealed partial class ScanStore : IDisposable
             """;
         cmd.ExecuteNonQuery();
         UpgradeSyncSchema();
+        InitializeManagedSchema();
         _dedupMs = dedupWindowMs;
         _noRead = noRead;
     }
@@ -613,6 +614,7 @@ public static class SelfTest
             RecentScansSelfTest.Run();
             EdgeSelfTest.Run();
             ManagedProtocol.SelfTest();
+            SmtIntegrationSelfTest.Run();
             EdgeIntegrationSelfTest.Run();
             SodaEnrollmentSelfTest.Run();
             Console.WriteLine("SELFTEST PASS: TCP framing, SQLite, duplicate marking and NOREAD.");
@@ -679,6 +681,7 @@ public static class Program
             Console.WriteLine("""
                 HF811 Collector Lab (C#)
                   HF811Collector.exe collector --config "C:\path\config.json"
+                  HF811Collector.exe import-smt-ini --input "SMT_Com_Server.ini" --output "NEW_CONFIG.json"
                   HF811Collector.exe plc-read --host IP --unit ID --function 3|4 --address OFFSET --count N [--port 502]\n                  HF811Collector.exe group-preview --separator HEX --members ID1,ID2 --frame HEX\n                  HF811Collector.exe init-config
                   HF811Collector.exe edit-config
                   HF811Collector.exe open-data
@@ -694,6 +697,8 @@ public static class Program
         try
         {
             if (args[0] == "selftest") return SelfTest.Run();
+            if (args[0] == "import-smt-ini") return SmtIniImporter.Command(args);
+            if (args[0] == "managed-mqtt-e2e") return await ManagedMqttIntegrationTest.RunAsync(args, stop.Token);
             if (args[0] == "plc-read") return await IndustrialDiagnostics.ReadCommandAsync(args, stop.Token);
             if (args[0] == "group-preview") return IndustrialDiagnostics.GroupCommand(args);
             if (args[0] == "mqtt-e2e") return await MqttIntegrationTest.RunAsync(args, stop.Token);
