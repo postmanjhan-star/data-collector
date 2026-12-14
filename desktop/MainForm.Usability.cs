@@ -71,41 +71,37 @@ internal sealed partial class MainForm
 
     private void PrepareOfflineTest()
     {
-        if (_collectorCts != null || _simulatorCts != null || _stopping)
+        if (_edge?.TestMode != true)
+        {
+            MessageBox.Show(this, "請先在設定頁套用測試模式，再準備離線測試。", "測試模式");
+            return;
+        }
+        if (!CanConfigureEdge)
         {
             MessageBox.Show(this, "先停止收集及模擬器，才能準備測試設定。");
             return;
         }
         if (MessageBox.Show(this, "將目前表單改為離線模擬設定，使用新的 SQLite 並停用背景上傳。原資料庫不變；請先備份原設定，確認後再啟動收集。", "準備離線測試", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        _scannerProfiles.Clear();
-        if (_edge is not null) _edge = new HF811Collector.EdgeOptions(); // isolated, MQTT disabled
-        if (MessageBox.Show(this, "是否使用上下雙掃模擬？\n是：兩台本機 TCP 掃描器；否：原本單台模擬。", "模擬設備", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+        bool dual = MessageBox.Show(this, "是否使用上下雙掃模擬？\n是：兩台本機 TCP 掃描器；否：原本單台模擬。", "模擬設備", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+        try
         {
-            _scannerProfiles.Add(new ScannerProfile { DeviceId = "SIM-UPPER", Port = 55256 });
-            _scannerProfiles.Add(new ScannerProfile { DeviceId = "SIM-LOWER", Port = 55257 });
+            var draft = CollectorEnvironment.CreateOfflineTestDraft(ReadForm(), dual);
+            Apply(draft);
+            _serverKey.Clear();
+            ResetScanFeed();
+            RefreshOperatorMode();
+            UpdateButtons();
+            SwitchPage(1);
+            AppendLog("已準備獨立離線測試表單；請確認設定，再開始模擬掃描及啟動收集。");
         }
-        RefreshScannerProfiles();
-        UpdateButtons();
-        _mode.SelectedItem = "connect";
-        _host.Text = "127.0.0.1";
-        _port.Value = 55256;
-        _framing.SelectedItem = "lf";
-        _device.Text = "SIMULATOR";
-        _dbPath.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "HF811Collector", "data", "simulation-" + Guid.NewGuid().ToString("N") + ".sqlite3");
-        _syncEnabled.Checked = false;
-        _serverKey.Clear();
-        _collectorId.Text = "SIM-" + Guid.NewGuid().ToString("N");
-        UpdateButtons();
-        UpdateConnectionLine();
-        RefreshTransportHint();
-        SwitchPage(1);
-        AppendLog("已準備離線模擬表單；請確認設定，再開始模擬掃描及啟動收集。");
+        catch (Exception ex) { ReportError("無法準備離線測試", ex); }
     }
 
     internal static void RunLayoutSelfTest()
     {
         UnifiedDeviceDialog.SelfTest();
+        CollectorEnvironment.SelfTest();
+        RunScanViewSelfTest();
         using var form = new MainForm(false, layoutTest: true);
         try
         {
@@ -114,10 +110,9 @@ internal sealed partial class MainForm
             form.Size = new Size(1100, 740);
             form.PerformLayout();
             Application.DoEvents();
-            var toolbar = form.Controls.Find("CollectorActions", true).Single();
-            var update = form.Controls.Find("UpdateCenterAction", true).Single();
-            if (update is not Button || update.Parent?.Name != "CollectorNav")
-                throw new InvalidOperationException("Update center missing");
+            var menu = form._settingsMenuButton.ContextMenuStrip;
+            if (menu is null || menu.Items.Find("UpdateCenterAction", false).Length != 1)
+                throw new InvalidOperationException("Update center missing from settings menu");
             form.SwitchPage(1);
             var save = form.Controls.Find("SaveDevicesAction", true).Single();
             if (save.Parent is not TableLayoutPanel devices || devices.GetRow(save) != 0)
@@ -132,9 +127,8 @@ internal sealed partial class MainForm
             if (StateLabel("detected") == StateLabel("stopped") ||
                 SummarizeDeviceHealth(new[] { "connected", "detected" }).Healthy)
                 throw new InvalidOperationException("HID presence reported as scan confirmation");
-            if (toolbar.Controls.OfType<Button>().Count() != 4 ||
-                toolbar.Controls.OfType<Button>().Any(button => button.Text == "設備設定"))
-                throw new InvalidOperationException("Duplicate device settings action");
+            if (form._simulate.Visible || form._quickTest.Visible)
+                throw new InvalidOperationException("Legacy configuration exposed simulation tools without choosing test mode");
             form.SwitchPage(3);
             if (form.Controls.Find("EdgeDevicesAction", true).Length != 1) throw new InvalidOperationException("Missing device entry");
             if (form.Controls.Find("EdgeSettingsAction", true).Length != 1) throw new InvalidOperationException("Missing SODA configuration entry");
@@ -178,13 +172,11 @@ internal sealed partial class MainForm
                     form.SwitchPage(page);
                     form.PerformLayout();
                     Application.DoEvents();
-                    form.AssertTextFits("AppHeading", "AppSubtitle", "UpdateCenterAction");
-                    if (!update.Visible || update.Right > update.Parent!.ClientSize.Width)
-                        throw new InvalidOperationException("Update action outside visible navigation");
+                    form.AssertScanHeaderViewport();
                     if (page == 0)
                     {
-                        form.AssertTextFits("ScannerConnectionNote", "OverviewSyncDetail", "StatTotal", "StatAccepted", "StatDuplicates", "StatNoReads");
-                        form.AssertCountersFit(form._total, form._accepted, form._duplicates, form._noReads);
+                        if (!form._scanGrid.Visible || form._scanGrid.Height < 100 || form._overviewPage!.AutoScroll)
+                            throw new InvalidOperationException("Barcode list is not visible without scrolling the page");
                     }
                     if (page == 3)
                     {

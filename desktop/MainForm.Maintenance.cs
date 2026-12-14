@@ -106,6 +106,7 @@ internal sealed partial class MainForm
 
     private void ResetScanCounters()
     {
+        ResetScanFeed();
         _total.Text = _accepted.Text = _duplicates.Text = _noReads.Text = "0";
         _lastCode.Text = "尚無掃描紀錄";
         _syncPending.Text = _syncSynced.Text = _syncRejected.Text = "0";
@@ -132,7 +133,6 @@ internal sealed partial class MainForm
         if (!ConfirmMaintenance(owner, "確認清除日誌", "將刪除本機 Collector 運作日誌及畫面內容。掃碼資料庫與設定不受影響。確定清除？")) return;
         int count = AppLog.ClearFiles();
         _logs.Clear();
-        _overviewLog.Clear();
         MaintenanceInfo(owner, $"已清除 {count:N0} 個日誌檔及畫面內容。");
     }
 

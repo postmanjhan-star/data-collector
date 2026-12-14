@@ -260,6 +260,7 @@ internal sealed partial class MainForm : Form
 
     private void Apply(CollectorOptions cfg)
     {
+        ResetScanFeed();
         _edge = cfg.Edge;
         _scannerProfiles = cfg.ScannerProfiles.ToList();
         RefreshScannerProfiles();
@@ -277,6 +278,8 @@ internal sealed partial class MainForm : Form
         ApplySyncSettings(cfg);
         UpdateConnectionLine();
         RefreshTransportHint();
+        ApplyEnvironmentSettings();
+        RefreshOperatorMode();
     }
 
     private CollectorOptions ReadForm() => new()
@@ -313,6 +316,7 @@ internal sealed partial class MainForm : Form
                 _serverKey.Clear();
             }
             ConfigFile.Save(options);
+            if (_collectorCts is null) ResetScanFeed();
             RefreshSecretStatus();
             if (notify)
                 MessageBox.Show(_collectorCts is null
@@ -348,6 +352,7 @@ internal sealed partial class MainForm : Form
             }
 
             _store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
+            BeginScanFeed(cfg);
             _activeDeviceIds = cfg.ScannerProfiles.Count > 0 ? cfg.ScannerProfiles.Select(s => s.DeviceId.Trim()).ToArray() : new[] { cfg.DeviceId };
             if (cfg.UsesEdge)
             {
@@ -370,6 +375,8 @@ internal sealed partial class MainForm : Form
             _collectorTask = task;
             SetStatus("正在連線", Warning);
             AppendLog("Collector 已啟動，正在等待掃描器資料。");
+            SwitchPage(0);
+            _scanGrid.Select();
             UpdateButtons();
             _ = WatchCollectorAsync(task);
         }
@@ -435,6 +442,7 @@ internal sealed partial class MainForm : Form
         finally
         {
             _collectorTask = null;
+            RefreshCounters(); // Preserve the final committed scan snapshot after workers stop.
             _activeEdgeConfig = null;
             _syncAgent?.Dispose();
             _syncAgent = null;
@@ -455,7 +463,7 @@ internal sealed partial class MainForm : Form
         if (_maintenanceBusy) return;
         if (_simulatorCts != null) { await StopSimulatorAsync(); return; }
         if (_collectorCts != null) return;
-        if (_edge is { TestMode: false }) { MessageBox.Show(this, "正式模式禁止模擬掃描。請使用測試環境。"); return; }
+        if (_edge?.TestMode != true) { MessageBox.Show(this, "請先在設定頁套用測試模式，再使用模擬掃描。"); return; }
         if (_scannerProfiles.Count > 0)
         {
             await StartMultiSimulatorAsync();
@@ -521,15 +529,16 @@ internal sealed partial class MainForm : Form
             _noReads.Text = r.GetProperty("no_reads").GetInt64().ToString("N0");
             RefreshSyncDisplay();
             RefreshDeviceHealth();
-            using var entries = JsonDocument.Parse(JsonSerializer.Serialize(_store.Events(1)));
-            var rows = entries.RootElement.GetProperty("events");
-            if (rows.GetArrayLength() > 0)
-                _lastCode.Text = rows[0].GetProperty("barcode").GetString() ?? "—";
-            else _lastCode.Text = "尚無掃描紀錄";
+            RefreshScanFeed();
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
-        catch (Microsoft.Data.Sqlite.SqliteException) { SetStatus("本機儲存查詢失敗", Warning); }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            _scanDisplayError = true;
+            UpdateScanScope();
+            SetStatus("本機儲存查詢失敗", Warning);
+        }
     }
 
     private void OnDiagnostic(string message)
@@ -567,12 +576,6 @@ internal sealed partial class MainForm : Form
         _logs.Lines = lines.ToArray();
         _logs.SelectionStart = _logs.TextLength;
         _logs.ScrollToCaret();
-        var preview = _overviewLog.Lines.ToList();
-        preview.Add("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + message);
-        if (preview.Count > 30) preview.RemoveRange(0, preview.Count - 30);
-        _overviewLog.Lines = preview.ToArray();
-        _overviewLog.SelectionStart = _overviewLog.TextLength;
-        _overviewLog.ScrollToCaret();
     }
 
     private void UpdateButtons()
@@ -582,7 +585,7 @@ internal sealed partial class MainForm : Form
         _maintenanceButton.Enabled = CanMaintainData;
         _stop.Enabled = started && !_stopping;
         _simulate.Text = _simulatorCts == null ? "模擬掃描" : "停止模擬";
-        _simulate.Enabled = !_stopping && !_maintenanceBusy && (!started || _simulatorCts != null);
+        _simulate.Enabled = _edge?.TestMode == true && !_stopping && !_maintenanceBusy && (!started || _simulatorCts != null);
         RefreshDiscoveryAvailability();
         _syncNow.Enabled = started && !_stopping && _syncAgent?.Enabled == true && !_manualSyncBusy;
         SetConfigurationEditable(!started && !_stopping && _simulatorCts == null);
@@ -591,6 +594,8 @@ internal sealed partial class MainForm : Form
         _setupWizardButton.Enabled = CanConfigureEdge;
         _sodaEnrollButton.Enabled = CanConfigureEdge;
         if (!started) { _activeDeviceIds = Array.Empty<string>(); _syncPending.Text = _syncSynced.Text = _syncRejected.Text = "—"; _syncLastSuccess.Text = "最近入庫回執：—"; _overviewSync.ForeColor = MutedModern; _overviewSync.Text = "尚未啟動"; _overviewSyncDetail.Text = "啟動後顯示 SQLite 與伺服器回執"; _syncStatusText.Text = "Collector 尚未啟動"; _syncErrorText.Text = ""; }
+        RefreshEnvironmentAvailability();
+        RefreshOperatorMode();
     }
 
     private void RestoreWindow()

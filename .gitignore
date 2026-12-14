@@ -1,6 +1,10 @@
 /dist/
 /src/bin/
 /src/obj/
+/desktop/bin/
+/desktop/obj/
+/server/bin/
+/server/obj/
 
 # Duplicate project files from the local export
 /.github/.github/

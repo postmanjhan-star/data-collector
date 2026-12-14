@@ -9,16 +9,6 @@ internal sealed partial class MainForm
     private readonly Panel _pageHost = new() { Dock = DockStyle.Fill };
     private readonly Label _connectionLine = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(46, 70, 96) };
     private readonly Label _networkNote = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(105, 121, 140) };
-    private readonly TextBox _overviewLog = new()
-    {
-        Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-        BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, TabStop = false,
-        BackColor = Color.White, ForeColor = Color.FromArgb(63, 80, 103),
-        Font = new Font("Consolas", 9.25f)
-    };
-    private readonly Button _overviewTab = NavButton("概覽");
-    private readonly Button _settingsTab = NavButton("設備設定");
-    private readonly Button _logsTab = NavButton("運作日誌");
     private Panel? _overviewPage;
     private Panel? _settingsPage;
     private Panel? _logsPage;
@@ -35,217 +25,100 @@ internal sealed partial class MainForm
         MinimumSize = new Size(820, 600);
         Size = new Size(1100, 740);
         BackColor = Color.FromArgb(237, 242, 243);
-
         SuspendLayout();
-        var root = new TableLayoutPanel
+        _shell = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
-            BackColor = BackColor, Padding = new Padding(18, 10, 18, 8)
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            GrowStyle = TableLayoutPanelGrowStyle.FixedSize,
+            BackColor = BackColor, Padding = new Padding(14, 8, 14, 6)
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 49));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        Controls.Add(root);
+        // Implicit AutoSize columns can retain a scaled child's preferred width
+        // after the window is constrained by the working area. Fill the viewport.
+        _shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        _shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
+        _shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        Controls.Add(_shell);
 
-        // Stable grid-based header instead of wrapping FlowLayout: no more overlap or clipped subtitle.
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 194));
-        var iconBox = new PictureBox
+        var header = new TableLayoutPanel
         {
-            Image = (Icon ?? SystemIcons.Application).ToBitmap(), Dock = DockStyle.Fill,
-            SizeMode = PictureBoxSizeMode.Zoom, Margin = new Padding(2, 10, 17, 13)
+            Name = "CollectorHeader", Dock = DockStyle.Fill, ColumnCount = 5,
+            RowCount = 1, GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty
         };
-        header.Controls.Add(iconBox, 0, 0);
-        var titles = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, Margin = Padding.Empty };
-        titles.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        titles.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var title = MLabel("SMT Data Collector", 20, true, InkModern);
+        // The header must use its 58px parent row. An implicit AutoSize row uses
+        // the actions Panel's preferred height and centers text below that row.
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+        var title = MLabel("Data Collector", 15, true, InkModern);
         title.Name = "AppHeading";
-        title.AutoSize = true;
-        title.Margin = new Padding(0, 5, 0, 4);
-        var subtitle = MLabel("原始掃描採集 / SQLite / HTTP 或 MQTT", 9.5f, false, MutedModern);
-        subtitle.Name = "AppSubtitle";
-        subtitle.AutoSize = true;
-        subtitle.Margin = new Padding(0, 0, 0, 8);
-        titles.Controls.Add(title, 0, 0);
-        titles.Controls.Add(subtitle, 0, 1);
-        header.Controls.Add(titles, 1, 0);
+        header.Controls.Add(title, 0, 0);
+        _environmentBadge.Name = "AppSubtitle";
+        header.Controls.Add(_environmentBadge, 1, 0);
         _status.AutoSize = false;
         _status.Dock = DockStyle.Fill;
         _status.TextAlign = ContentAlignment.MiddleRight;
-        _status.Font = new Font("Microsoft JhengHei UI", 11.5f, FontStyle.Bold);
+        _status.AutoEllipsis = true;
+        _status.Font = new Font("Microsoft JhengHei UI", 10, FontStyle.Bold);
+        _status.Margin = new Padding(2, 0, 12, 0);
         header.Controls.Add(_status, 2, 0);
-        root.Controls.Add(header, 0, 0);
 
-        var actions = new TableLayoutPanel { Name = "CollectorActions", Dock = DockStyle.Fill, ColumnCount = 4, Margin = new Padding(0, 4, 0, 9) };
-        // Proportional command widths prevent the final command from consuming half the window.
-        foreach (float width in new[] { 28f, 17f, 27f, 28f })
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
-        PrepareAction(_start, "▶  啟動收集", BlueModern);
-        PrepareAction(_stop, "■  停止", Color.FromArgb(72, 91, 115));
-        PrepareAction(_simulate, "模擬掃描", Color.White, InkModern);
+        var actions = new Panel
+        {
+            Name = "CollectorActions", Dock = DockStyle.Fill, Size = new Size(116, 46),
+            MinimumSize = Size.Empty, Margin = new Padding(0, 6, 8, 6)
+        };
+        PrepareAction(_start, "啟動收集", BlueModern);
+        PrepareAction(_stop, "停止收集", Color.FromArgb(72, 91, 115));
+        _start.Margin = _stop.Margin = Padding.Empty;
         _start.Click += (_, _) => StartCollector();
         _stop.Click += async (_, _) => await StopCollectorAsync();
-        _simulate.Click += async (_, _) => await ToggleSimulatorAsync();
-        actions.Controls.Add(_start, 0, 0);
-        actions.Controls.Add(_stop, 1, 0);
-        actions.Controls.Add(_simulate, 2, 0);
-        var quickTest = MButton("準備離線測試", BlueModern, true);
-        quickTest.AccessibleName = "準備獨立離線測試";
-        quickTest.Click += (_, _) => PrepareOfflineTest();
-        actions.Controls.Add(quickTest, 3, 0);
-        root.Controls.Add(actions, 0, 1);
-
-        var nav = new TableLayoutPanel
-        {
-            Name = "CollectorNav", Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1,
-            Padding = new Padding(0, 3, 0, 2),
-            Margin = Padding.Empty, BackColor = BackColor
-        };
-        _overviewTab.Click += (_, _) => SwitchPage(0);
-        _settingsTab.Click += (_, _) => SwitchPage(1);
-        _logsTab.Click += (_, _) => SwitchPage(2);
-        _syncTab.Click += (_, _) => SwitchPage(3);
-        var updates = NavButton("軟體更新");
+        actions.Controls.AddRange(new Control[] { _start, _stop });
+        header.Controls.Add(actions, 3, 0);
+        _settingsMenuButton.Name = "SettingsMenuAction";
+        _settingsMenuButton.Margin = new Padding(0, 6, 0, 6);
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("設備與模式", null, (_, _) => SwitchPage(1));
+        menu.Items.Add("伺服器同步", null, (_, _) => SwitchPage(3));
+        menu.Items.Add("運作日誌", null, (_, _) => SwitchPage(2));
+        menu.Items.Add("設備狀態與統計", null, (_, _) => ShowDeviceMonitor());
+        menu.Items.Add(new ToolStripSeparator());
+        var updates = menu.Items.Add("軟體更新", null, (_, _) => ShowUpdateCenter());
         updates.Name = "UpdateCenterAction";
-        updates.FlatAppearance.BorderSize = 1;
-        updates.FlatAppearance.BorderColor = BlueModern;
-        updates.ForeColor = BlueModern;
-        updates.Click += (_, _) => ShowUpdateCenter();
-        foreach (Button button in new[] { _overviewTab, _settingsTab, _logsTab, _syncTab, updates })
-        {
-            nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
-            button.Dock = DockStyle.Fill;
-            nav.Controls.Add(button);
-        }
-        root.Controls.Add(nav, 0, 2);
+        _settingsMenuButton.ContextMenuStrip = menu;
+        _settingsMenuButton.Click += (_, _) => menu.Show(_settingsMenuButton, new Point(0, _settingsMenuButton.Height));
+        header.Controls.Add(_settingsMenuButton, 4, 0);
+        _shell.Controls.Add(header, 0, 0);
 
-        _pageHost.Margin = new Padding(0, 6, 0, 4);
-        _overviewPage = BuildOverview();
+        _backToScans.TextAlign = ContentAlignment.MiddleLeft;
+        _backToScans.Name = "BackToScans";
+        _backToScans.Click += (_, _) => SwitchPage(0);
+        _shell.Controls.Add(_backToScans, 0, 1);
+        _pageHost.Margin = new Padding(0, 4, 0, 2);
+        _overviewPage = BuildScanOverview();
         _settingsPage = BuildSettings();
         _logsPage = BuildLogs();
         _syncPage = BuildSyncPage();
-        _pageHost.Controls.Add(_overviewPage);
-        _pageHost.Controls.Add(_settingsPage);
-        _pageHost.Controls.Add(_logsPage);
-        _pageHost.Controls.Add(_syncPage);
-        root.Controls.Add(_pageHost, 0, 3);
+        _pageHost.Controls.AddRange(new Control[] { _overviewPage, _settingsPage, _logsPage, _syncPage });
+        _shell.Controls.Add(_pageHost, 0, 2);
+        var footer = MLabel("原始掃描紀錄不代表完成過站；關閉視窗後仍在背景收集。", 8.5f, false, MutedModern);
+        _shell.Controls.Add(footer, 0, 3);
         SwitchPage(0);
-
-        var footer = MLabel("系統匣常駐 · 關閉視窗不會停止掃碼 · 設定修改需重新啟動 Collector 才會生效", 9, false, MutedModern);
-        footer.Dock = DockStyle.Fill;
-        root.Controls.Add(footer, 0, 4);
         ResumeLayout(true);
-    }
-
-    private Panel BuildOverview()
-    {
-        var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
-        var grid = new TableLayoutPanel { Dock = DockStyle.Top, Height = 490, ColumnCount = 1, RowCount = 3 };
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 160));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 134));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        page.Controls.Add(grid);
-        // Top-docked content can scroll vertically rather than compressing nested labels.
-        int minimumOverviewHeight = grid.Height;
-        page.Resize += (_, _) => grid.Height = Math.Max(LogicalToDeviceUnits(minimumOverviewHeight), page.ClientSize.Height);
-
-        var connectionCard = MCard();
-        connectionCard.Margin = new Padding(0, 0, 0, 12);
-        var connection = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3 };
-        connection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        connection.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        connection.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-        connection.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var monitor = MLink("掃描設備與收碼統計  →");
-        monitor.Name = "DeviceMonitorAction";
-        monitor.Margin = Padding.Empty;
-        monitor.TextAlign = ContentAlignment.MiddleLeft;
-        monitor.Font = new Font("Microsoft JhengHei UI", 10, FontStyle.Bold);
-        monitor.Click += (_, _) => ShowDeviceMonitor();
-        connection.Controls.Add(monitor, 0, 0);
-        connection.Controls.Add(MLabel("資料同步 / 伺服器回執", 10, true, InkModern), 1, 0);
-        connection.Controls.Add(_overviewSync, 1, 1);
-        _overviewSyncDetail.Name = "OverviewSyncDetail";
-        connection.Controls.Add(_overviewSyncDetail, 1, 2);
-        _connectionLine.Font = new Font("Microsoft JhengHei UI", 13f, FontStyle.Bold);
-        _connectionLine.AutoEllipsis = _networkNote.AutoEllipsis = true;
-        _connectionLine.UseMnemonic = _networkNote.UseMnemonic = false;
-        _connectionLine.TextAlign = ContentAlignment.MiddleLeft;
-        connection.Controls.Add(_connectionLine, 0, 1);
-        _networkNote.Name = "ScannerConnectionNote";
-        _networkNote.Font = new Font("Microsoft JhengHei UI", 9f);
-        _networkNote.TextAlign = ContentAlignment.MiddleLeft;
-        connection.Controls.Add(_networkNote, 0, 2);
-
-        connectionCard.Controls.Add(connection);
-        grid.Controls.Add(connectionCard, 0, 0);
-
-        var stats = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1 };
-        for (int i = 0; i < 4; i++) stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        _total.Name = "StatTotal"; _accepted.Name = "StatAccepted";
-        _duplicates.Name = "StatDuplicates"; _noReads.Name = "StatNoReads";
-        stats.Controls.Add(Stat("掃描總筆數", _total, InkModern), 0, 0);
-        stats.Controls.Add(Stat("有效資料", _accepted, Color.FromArgb(16, 147, 112)), 1, 0);
-        stats.Controls.Add(Stat("重複掃描", _duplicates, InkModern), 2, 0);
-        stats.Controls.Add(Stat("讀取失敗", _noReads, Color.FromArgb(201, 124, 48)), 3, 0);
-        grid.Controls.Add(stats, 0, 1);
-
-        var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 37));
-        bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 63));
-        var latest = MCard();
-        latest.Margin = new Padding(0, 8, 10, 0);
-        var latestContent = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
-        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        latestContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-        latestContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        latestContent.Controls.Add(MLabel("最新條碼", 12, true, InkModern), 0, 0);
-        _lastCode.UseMnemonic = false; // Display barcode ampersands literally.
-        _lastCode.AutoSize = false;
-        _lastCode.Dock = DockStyle.Fill;
-        _lastCode.Font = new Font("Consolas", 13f, FontStyle.Bold);
-        _lastCode.AutoEllipsis = true;
-        _lastCode.TextAlign = ContentAlignment.MiddleLeft;
-        latestContent.Controls.Add(_lastCode, 0, 1);
-        latestContent.Controls.Add(MLabel("此為原始掃描紀錄，不代表完成過站或扣料。", 9.5f, false, MutedModern), 0, 2);
-        latest.Controls.Add(latestContent);
-        bottom.Controls.Add(latest, 0, 0);
-
-        var logs = MCard();
-        logs.Margin = new Padding(10, 8, 0, 0);
-        var logLayout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
-        logLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        logLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var logTitle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
-        logTitle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70));
-        logTitle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-        logTitle.Controls.Add(MLabel("即時事件", 12, true, InkModern), 0, 0);
-        var moreLogs = MLink("完整日誌 →");
-        moreLogs.Click += (_, _) => SwitchPage(2);
-        logTitle.Controls.Add(moreLogs, 1, 0);
-        logLayout.Controls.Add(logTitle, 0, 0);
-        _overviewLog.BackColor = PanelModern;
-        logLayout.Controls.Add(_overviewLog, 0, 1);
-        logs.Controls.Add(logLayout);
-        bottom.Controls.Add(logs, 1, 0);
-        grid.Controls.Add(bottom, 0, 2);
-        UpdateConnectionLine();
-        return page;
     }
 
     private Panel BuildSettings()
     {
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor, AutoScroll = true };
-        var content = new TableLayoutPanel { Dock = DockStyle.Top, RowCount = 3, ColumnCount = 2, Height = 450 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Top, RowCount = 4, ColumnCount = 2, Height = 562 };
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 350));
         content.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
@@ -270,7 +143,7 @@ internal sealed partial class MainForm
         leftGrid.Controls.Add(_unifiedSummary, 0, summaryRow);
         leftGrid.SetColumnSpan(_unifiedSummary, 2);
         left.Controls.Add(leftGrid, 0, 1);
-        content.Controls.Add(left, 0, 1);
+        content.Controls.Add(left, 0, 2);
 
         var right = SettingsCard("資料格式與儲存", "收集器參數");
         right.Margin = new Padding(10, 0, 0, 8);
@@ -278,7 +151,8 @@ internal sealed partial class MainForm
         AddModernField(rightGrid, "去重時間 (ms)", _dedup);
         AddModernField(rightGrid, "NOREAD 值", _noRead);
         AddModernField(rightGrid, "本機 API Port", _apiPort);
-        var pathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        var pathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty };
+        pathRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
         _dbPath.Dock = DockStyle.Fill;
@@ -288,7 +162,7 @@ internal sealed partial class MainForm
         pathRow.Controls.Add(browse, 1, 0);
         AddModernField(rightGrid, "SQLite 路徑", pathRow);
         right.Controls.Add(rightGrid, 0, 1);
-        content.Controls.Add(right, 1, 1);
+        content.Controls.Add(right, 1, 2);
 
         var save = MButton("儲存設定", BlueModern);
         save.Width = 155;
@@ -302,7 +176,10 @@ internal sealed partial class MainForm
         content.Controls.Add(_maintenanceButton, 1, 0);
         var note = MLabel("掃描設備在此頁設定；SODA 註冊及 MQTT 連線請至「伺服器同步」。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
-        content.Controls.Add(note, 0, 2);
+        content.Controls.Add(note, 0, 3);
+        var environment = BuildEnvironmentSettings();
+        content.Controls.Add(environment, 0, 1);
+        content.SetColumnSpan(environment, 2);
         page.Controls.Add(content);
         return page;
     }
@@ -313,17 +190,19 @@ internal sealed partial class MainForm
         var card = MCard();
         card.Dock = DockStyle.Fill;
         page.Controls.Add(card);
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 53));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var head = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4 };
+        var head = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        head.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 135));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 102));
         head.Controls.Add(MLabel("運作日誌   ·   畫面保留最近 160 行", 12, true, InkModern), 0, 0);
         var clear = MLink("清除畫面");
-        clear.Click += (_, _) => { _logs.Clear(); _overviewLog.Clear(); };
+        clear.Click += (_, _) => _logs.Clear();
         head.Controls.Add(clear, 1, 0);
         var folder = MLink("開啟日誌資料夾 →");
         folder.Click += (_, _) => OpenDataFolder();
@@ -342,17 +221,12 @@ internal sealed partial class MainForm
     private void SwitchPage(int page)
     {
         if (_overviewPage == null || _settingsPage == null || _logsPage == null || _syncPage == null) return;
+        _backToScans.Visible = page != 0;
+        if (_shell != null) _shell.RowStyles[1].Height = page == 0 ? 0 : LogicalToDeviceUnits(36);
         _overviewPage.Visible = page == 0;
         _settingsPage.Visible = page == 1;
         _logsPage.Visible = page == 2;
         _syncPage.Visible = page == 3;
-        foreach (var (button, index) in new[] { (_overviewTab, 0), (_settingsTab, 1), (_logsTab, 2), (_syncTab, 3) })
-        {
-            button.BackColor = page == index ? BlueModern : BackColor;
-            button.ForeColor = page == index ? Color.White : MutedModern;
-            button.FlatAppearance.BorderSize = page == index ? 0 : 1;
-            button.FlatAppearance.BorderColor = BorderModern;
-        }
         if (page == 0) _overviewPage.BringToFront();
         if (page == 1) _settingsPage.BringToFront();
         if (page == 2) _logsPage.BringToFront();
@@ -374,6 +248,7 @@ internal sealed partial class MainForm
             }
             finally { _unifiedSummary.EndUpdate(); }
         }
+        UpdateScanSources(profiles);
         _connectionLine.Text = profiles.Count == 1 ? EndpointLabel(profiles[0]) : $"已設定 {profiles.Count} 台掃描器";
         if (_collectorCts == null)
         {
@@ -427,11 +302,14 @@ internal sealed partial class MainForm
         var card = new TableLayoutPanel
         {
             BackColor = Color.White, Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 12),
-            ColumnCount = 1, RowCount = 2, CellBorderStyle = TableLayoutPanelCellBorderStyle.None
+            ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize,
+            CellBorderStyle = TableLayoutPanelCellBorderStyle.None
         };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         card.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
         card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, Margin = Padding.Empty };
+        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty };
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         heading.Controls.Add(MLabel(title, 12, true, InkModern), 0, 0);
@@ -466,7 +344,8 @@ internal sealed partial class MainForm
         var p = MCard();
         p.Margin = new Padding(0, 0, 12, 8);
         p.Padding = new Padding(12, 8, 10, 8);
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         value.AutoSize = true;
@@ -490,14 +369,6 @@ internal sealed partial class MainForm
         AutoEllipsis = true, ForeColor = color, BackColor = Color.Transparent,
         Margin = new Padding(2, 2, 2, 2),
         Font = new Font("Microsoft JhengHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular)
-    };
-
-    private static Button NavButton(string title) => new()
-    {
-        Text = title, Width = 132, Height = 39, FlatStyle = FlatStyle.Flat,
-        BackColor = Color.White, ForeColor = MutedModern, Cursor = Cursors.Hand,
-        Margin = new Padding(0, 0, 7, 0), Font = new Font("Microsoft JhengHei UI", 10, FontStyle.Bold),
-        FlatAppearance = { BorderSize = 0 }
     };
 
     private static Button MLink(string title) => new()

@@ -610,6 +610,7 @@ public static class SelfTest
             ScannerProfilesSelfTest.RunAsync().GetAwaiter().GetResult();
             IndustrialDiagnostics.SelfTestAsync().GetAwaiter().GetResult();
             SyncSelfTest.Run();
+            RecentScansSelfTest.Run();
             EdgeSelfTest.Run();
             ManagedProtocol.SelfTest();
             EdgeIntegrationSelfTest.Run();
