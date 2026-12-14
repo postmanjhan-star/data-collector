@@ -244,50 +244,149 @@ internal sealed partial class MainForm
 
     private static void CheckScanViewLayouts(string folder, bool testMode, float scale)
     {
-        using var form = new MainForm(false, layoutTest: true);
-        try
+        string mode = testMode ? "test" : "production";
+        int percent = (int)Math.Round(scale * 100);
+        foreach (var baseline in new[] { new Size(1100, 740), new Size(900, 620), new Size(820, 600) })
         {
-            string mode = testMode ? "test" : "production";
-            int percent = (int)Math.Round(scale * 100);
-            var options = ScanViewTestOptions(Path.Combine(folder, $"layout-{mode}-{percent}.sqlite3"), testMode);
-            form.ShowInTaskbar = false;
-            form.Show();
-            AttachScanViewTestStore(form, options);
-            form.SwitchPage(0);
-            Application.DoEvents();
-            if (scale != 1f) form.Scale(new SizeF(scale, scale));
-            foreach (var logical in new[] { new Size(1100, 740), new Size(900, 620), new Size(820, 600) })
+            // A new form per case avoids carrying scaled minimum/preferred sizes
+            // from an earlier, larger window into the next viewport check.
+            using var form = new MainForm(false, layoutTest: true);
+            var requested = new Size((int)Math.Round(baseline.Width * scale), (int)Math.Round(baseline.Height * scale));
+            string outcome = "NOT_RUN";
+            string caseName = $"{mode}, baseline {baseline.Width}x{baseline.Height}, manual Control.Scale {percent}%";
+            try
             {
-                // Manual Control.Scale exercises larger control/text footprints on
-                // a 96-DPI CI worker. It does not claim a real OS per-monitor DPI switch.
-                form.Size = new Size((int)Math.Round(logical.Width * scale), (int)Math.Round(logical.Height * scale));
+                var options = ScanViewTestOptions(Path.Combine(folder,
+                    $"layout-{mode}-{baseline.Width}x{baseline.Height}-{percent}.sqlite3"), testMode);
+                form.ShowInTaskbar = false;
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = SystemInformation.WorkingArea.Location;
+                AttachScanViewTestStore(form, options);
+                form.SwitchPage(0);
+                form.Size = baseline;
+                // Manual Control.Scale is geometry/layout stress only. It does
+                // not simulate an OS DPI switch or verify scaled font metrics.
+                if (scale != 1f) form.Scale(new SizeF(scale, scale));
+                form.Size = requested;
+                form.Show();
                 form.PerformLayout();
                 form._scanLayout!.PerformLayout();
                 Application.DoEvents();
-                AssertScanView(form._scanGrid.Visible && form._scanGrid.DisplayedRowCount(false) >= 3,
-                    $"Barcode list must show at least three whole rows: {mode}, {logical.Width}x{logical.Height}, scale {percent}%");
-                var page = form._overviewPage!;
-                var gridBounds = new Rectangle(page.PointToClient(form._scanGrid.PointToScreen(Point.Empty)), form._scanGrid.Size);
-                AssertScanView(page.ClientRectangle.Contains(gridBounds) && !page.AutoScroll,
-                    $"Barcode list must remain within the first screen: {mode}, scale {percent}%");
-                AssertScanView(form._selectedBarcode.Visible && form._testTools.Visible == testMode,
-                    $"The full barcode and correct mode controls must remain visible: {mode}, scale {percent}%");
-                form.AssertTextFits("AppHeading", "AppSubtitle");
-                string? output = Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT");
-                if (string.IsNullOrWhiteSpace(output)) continue;
-                Directory.CreateDirectory(output);
-                using var bitmap = new Bitmap(form.Width, form.Height);
-                form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
-                bitmap.Save(Path.Combine(output, $"scan-{mode}-{logical.Width}x{logical.Height}-scale{percent}.png"),
-                    System.Drawing.Imaging.ImageFormat.Png);
-                File.AppendAllText(Path.Combine(output, "scan-view-layout.txt"),
-                    string.Format(CultureInfo.InvariantCulture,
-                        "{0} logical={1}x{2} manual_scale={3}% actual={4}x{5} grid={6}x{7} whole_rows={8}{9}",
-                        mode, logical.Width, logical.Height, percent, form.Width, form.Height,
-                        form._scanGrid.Width, form._scanGrid.Height, form._scanGrid.DisplayedRowCount(false), Environment.NewLine));
+                // Windows can cap an oversized top-level window to the runner's
+                // desktop. Only its resulting client viewport is evidence of
+                // visibility; the requested dimensions are never used as bounds.
+                form.AssertScanHeaderViewport();
+                foreach (Control control in new Control[] { form._scanGrid, form._selectedBarcode, form._copyBarcode,
+                    form._barcodeSearch, form._scanSource, form._followScans, form._latestScansButton,
+                    form._scanScope, form._scanTotals })
+                    form.AssertScanControlInViewport(control, caseName);
+                foreach (var latest in form._latestDeviceControls.Values)
+                {
+                    form.AssertScanControlInViewport(latest.Heading, caseName);
+                    form.AssertScanControlInViewport(latest.Barcode, caseName);
+                }
+                AssertScanView(!form._overviewPage!.AutoScroll && form._scanGrid.DisplayedRowCount(false) >= 3,
+                    $"Barcode list must show at least three whole rows within the actual form viewport: {caseName}");
+                AssertScanView(form._testTools.Visible == testMode, $"Wrong mode tools: {caseName}");
+                if (testMode)
+                {
+                    form.AssertScanControlInViewport(form._testTools, caseName);
+                    form.AssertScanHeaderText(form._simulate);
+                    form.AssertScanHeaderText(form._quickTest);
+                }
+                // Both lifecycle actions share one header slot. Check the start
+                // label too without starting/stopping a worker or changing layout.
+                try
+                {
+                    form._stop.Visible = false;
+                    form._start.Visible = true;
+                    form._start.BringToFront();
+                    form.PerformLayout();
+                    form.AssertScanHeaderViewport();
+                }
+                finally
+                {
+                    form._start.Visible = false;
+                    form._stop.Visible = true;
+                    form._stop.BringToFront();
+                    form.PerformLayout();
+                }
+                outcome = "PASS";
+            }
+            catch (Exception ex)
+            {
+                outcome = "FAIL: " + ex.Message;
+                throw;
+            }
+            finally
+            {
+                try { CaptureScanViewLayout(form, mode, baseline, requested, percent, outcome); }
+                finally { DisposeScanViewTestResources(form); }
             }
         }
-        finally { DisposeScanViewTestResources(form); }
+    }
+
+    // Also used by the general page-layout test. Measuring a label's own text
+    // cannot detect a 100px child row clipped by its 58px header parent.
+    private void AssertScanHeaderViewport()
+    {
+        var header = Controls.Find("CollectorHeader", true).Single();
+        AssertScanControlInViewport(header, "header");
+        AssertScanControlInViewport(_status, "header status");
+        AssertScanView(_start.Visible != _stop.Visible, "Header must expose exactly one lifecycle action");
+        foreach (var control in new[] { Controls.Find("AppHeading", true).Single(),
+            (Control)_environmentBadge, _settingsMenuButton, _start.Visible ? _start : _stop })
+            AssertScanHeaderText(control);
+    }
+
+    private void AssertScanHeaderText(Control control)
+    {
+        AssertScanControlInViewport(control, "header/action text");
+        int border = control is Button button ? button.FlatAppearance.BorderSize * 2 : 0;
+        var available = new Size(control.ClientSize.Width - control.Padding.Horizontal - border,
+            control.ClientSize.Height - control.Padding.Vertical - border);
+        var required = TextRenderer.MeasureText(control.Text, control.Font, Size.Empty,
+            TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        AssertScanView(required.Width <= available.Width && required.Height <= available.Height,
+            $"Header/action text is clipped: {control.Name}/{control.Text}, text={required}, available={available}");
+    }
+
+    private void AssertScanControlInViewport(Control control, string context)
+    {
+        AssertScanView(control.Visible && control.Width > 0 && control.Height > 0,
+            $"Missing or zero-sized control: {control.Name}/{control.GetType().Name}, {context}");
+        var bounds = control.Parent is null ? control.RectangleToScreen(control.ClientRectangle)
+            : control.Parent.RectangleToScreen(control.Bounds);
+        bool reachedForm = false;
+        for (Control? ancestor = control.Parent; ancestor != null; ancestor = ancestor.Parent)
+        {
+            var viewport = ancestor.RectangleToScreen(ancestor.ClientRectangle);
+            AssertScanView(viewport.Contains(bounds),
+                $"Control clipped by ancestor: {control.Name}/{control.GetType().Name}, ancestor={ancestor.Name}/{ancestor.GetType().Name}, " +
+                $"control={bounds}, ancestor_client={viewport}, form_client={ClientSize}, {context}");
+            if (ReferenceEquals(ancestor, this)) { reachedForm = true; break; }
+        }
+        AssertScanView(reachedForm, $"Control does not belong to the checked form: {control.Name}, {context}");
+    }
+
+    private static void CaptureScanViewLayout(MainForm form, string mode, Size baseline, Size requested, int percent, string outcome)
+    {
+        string? output = Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT");
+        if (string.IsNullOrWhiteSpace(output) || !form.IsHandleCreated) return;
+        Directory.CreateDirectory(output);
+        using var bitmap = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+        bitmap.Save(Path.Combine(output, $"scan-{mode}-{baseline.Width}x{baseline.Height}-scale{percent}.png"),
+            System.Drawing.Imaging.ImageFormat.Png);
+        File.AppendAllText(Path.Combine(output, "scan-view-layout.txt"),
+            string.Format(CultureInfo.InvariantCulture,
+                "{0} baseline_outer={1}x{2} manual_control_scale_geometry_stress={3}% requested_outer={4}x{5} " +
+                "actual_outer={6}x{7} actual_client={8}x{9} window_adjusted={10} grid={11}x{12} whole_rows={13} " +
+                "device_dpi={14} title_font_pt={15} result={16}{17}",
+                mode, baseline.Width, baseline.Height, percent, requested.Width, requested.Height,
+                form.Width, form.Height, form.ClientSize.Width, form.ClientSize.Height, form.Size != requested,
+                form._scanGrid.Width, form._scanGrid.Height, form._scanGrid.DisplayedRowCount(false),
+                form.DeviceDpi, form.Controls.Find("AppHeading", true).Single().Font.SizeInPoints, outcome, Environment.NewLine));
     }
 
     private static void SelectScanViewTestRow(MainForm form, Func<RecentScan, bool> predicate)

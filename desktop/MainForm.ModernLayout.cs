@@ -29,8 +29,12 @@ internal sealed partial class MainForm
         _shell = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            GrowStyle = TableLayoutPanelGrowStyle.FixedSize,
             BackColor = BackColor, Padding = new Padding(14, 8, 14, 6)
         };
+        // Implicit AutoSize columns can retain a scaled child's preferred width
+        // after the window is constrained by the working area. Fill the viewport.
+        _shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         _shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         _shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -40,8 +44,11 @@ internal sealed partial class MainForm
         var header = new TableLayoutPanel
         {
             Name = "CollectorHeader", Dock = DockStyle.Fill, ColumnCount = 5,
-            RowCount = 1, Margin = Padding.Empty
+            RowCount = 1, GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty
         };
+        // The header must use its 58px parent row. An implicit AutoSize row uses
+        // the actions Panel's preferred height and centers text below that row.
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -60,7 +67,11 @@ internal sealed partial class MainForm
         _status.Margin = new Padding(2, 0, 12, 0);
         header.Controls.Add(_status, 2, 0);
 
-        var actions = new Panel { Name = "CollectorActions", Dock = DockStyle.Fill, Margin = new Padding(0, 6, 8, 6) };
+        var actions = new Panel
+        {
+            Name = "CollectorActions", Dock = DockStyle.Fill, Size = new Size(116, 46),
+            MinimumSize = Size.Empty, Margin = new Padding(0, 6, 8, 6)
+        };
         PrepareAction(_start, "啟動收集", BlueModern);
         PrepareAction(_stop, "停止收集", Color.FromArgb(72, 91, 115));
         _start.Margin = _stop.Margin = Padding.Empty;
@@ -140,7 +151,8 @@ internal sealed partial class MainForm
         AddModernField(rightGrid, "去重時間 (ms)", _dedup);
         AddModernField(rightGrid, "NOREAD 值", _noRead);
         AddModernField(rightGrid, "本機 API Port", _apiPort);
-        var pathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        var pathRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty };
+        pathRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
         _dbPath.Dock = DockStyle.Fill;
@@ -178,10 +190,12 @@ internal sealed partial class MainForm
         var card = MCard();
         card.Dock = DockStyle.Fill;
         page.Controls.Add(card);
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 53));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var head = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4 };
+        var head = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        head.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 135));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
@@ -288,11 +302,14 @@ internal sealed partial class MainForm
         var card = new TableLayoutPanel
         {
             BackColor = Color.White, Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 12),
-            ColumnCount = 1, RowCount = 2, CellBorderStyle = TableLayoutPanelCellBorderStyle.None
+            ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize,
+            CellBorderStyle = TableLayoutPanelCellBorderStyle.None
         };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         card.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
         card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, Margin = Padding.Empty };
+        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty };
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         heading.Controls.Add(MLabel(title, 12, true, InkModern), 0, 0);
@@ -327,7 +344,8 @@ internal sealed partial class MainForm
         var p = MCard();
         p.Margin = new Padding(0, 0, 12, 8);
         p.Padding = new Padding(12, 8, 10, 8);
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         value.AutoSize = true;

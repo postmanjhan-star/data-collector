@@ -13,7 +13,11 @@ internal sealed partial class MainForm
     private readonly Button _backToScans = MButton("← 返回掃描清單", BlueModern, true);
     private readonly Button _quickTest = MButton("準備離線測試", BlueModern, true);
     private readonly Panel _testTools = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
-    private readonly TableLayoutPanel _latestDevices = new() { Dock = DockStyle.Fill, RowCount = 1, Margin = Padding.Empty };
+    private readonly TableLayoutPanel _latestDevices = new()
+    {
+        Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1,
+        GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty
+    };
     private readonly DataGridView _scanGrid = new()
     {
         Name = "RecentScans", AccessibleName = "最近掃描條碼清單", Dock = DockStyle.Fill,
@@ -60,8 +64,10 @@ internal sealed partial class MainForm
         var page = new Panel { Dock = DockStyle.Fill, BackColor = BackColor };
         _scanLayout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Margin = Padding.Empty
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7,
+            GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty
         };
+        _scanLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _scanLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         _scanLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
         _scanLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
@@ -71,7 +77,13 @@ internal sealed partial class MainForm
         _scanLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
         page.Controls.Add(_scanLayout);
 
-        var tools = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Margin = Padding.Empty, BackColor = Color.FromArgb(255, 245, 221) };
+        var tools = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+            GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty,
+            BackColor = Color.FromArgb(255, 245, 221)
+        };
+        tools.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
@@ -85,9 +97,15 @@ internal sealed partial class MainForm
         tools.Controls.Add(_quickTest, 2, 0);
         _testTools.Controls.Add(tools);
         _scanLayout.Controls.Add(_testTools, 0, 0);
+        _latestDevices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _scanLayout.Controls.Add(_latestDevices, 0, 1);
 
-        var filter = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, Margin = new Padding(0, 4, 0, 2) };
+        var filter = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1,
+            GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = new Padding(0, 4, 0, 2)
+        };
+        filter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         filter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         filter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
         filter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 98));
@@ -149,7 +167,11 @@ internal sealed partial class MainForm
         _scanGrid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) ShowScanDetails(); };
         _scanLayout.Controls.Add(_scanGrid, 0, 4);
 
-        var selected = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0, 6, 0, 0) };
+        var selected = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
+            GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = new Padding(0, 6, 0, 0)
+        };
         selected.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         selected.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
         selected.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
@@ -204,7 +226,13 @@ internal sealed partial class MainForm
             foreach (var profile in featured)
             {
                 _latestDevices.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / featured.Length));
-                var card = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, BackColor = Color.White, Padding = new Padding(9, 2, 9, 2), Margin = new Padding(0, 2, 6, 4) };
+                var card = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1,
+                    GrowStyle = TableLayoutPanelGrowStyle.FixedSize, BackColor = Color.White,
+                    Padding = new Padding(9, 2, 9, 2), Margin = new Padding(0, 2, 6, 4)
+                };
+                card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 card.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
                 card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
                 var heading = MLabel("", 8.5f, true, MutedModern);

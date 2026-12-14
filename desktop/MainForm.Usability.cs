@@ -172,7 +172,7 @@ internal sealed partial class MainForm
                     form.SwitchPage(page);
                     form.PerformLayout();
                     Application.DoEvents();
-                    form.AssertTextFits("AppHeading", "AppSubtitle", "SettingsMenuAction");
+                    form.AssertScanHeaderViewport();
                     if (page == 0)
                     {
                         if (!form._scanGrid.Visible || form._scanGrid.Height < 100 || form._overviewPage!.AutoScroll)
