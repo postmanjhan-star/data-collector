@@ -2,13 +2,13 @@
 
 Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、COM 與 USB HID 掃描設備。2.6.0 候選版以**每筆條碼、設備來源及資料狀態**為主畫面，依使用者設定顯示正式或測試模式。資料先存本機 SQLite，可依設定經 HTTPS 或 MQTT 同步。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
 
-> 2.6.0 候選版文件撰寫時，Windows CI 尚待執行，尚未完成實體掃描器驗收；請核對對應分支／commit 的 CI 結果與安裝檔。掃描事件的成功上傳不等於 MES/PCB 過站成功。
+> 2.6.0 候選版已通過 [Windows CI #86](https://github.com/postmanjhan-star/data-collector/actions/runs/49234045767)：Core／GUI selftest、接收端同步、兩種安裝範圍與版面可見範圍檢查。安裝檔來源為 `3b3f974c5029356f73867e3fafc17d5c97693518`。實體掃描器與原生 Windows 高 DPI 操作仍待驗收。掃描事件的成功上傳不等於 MES/PCB 過站成功。
 
 > 新畫面、模式規則與驗收項目：[2.6.0 操作畫面說明](docs/DC_2_6_0_OPERATOR_UI.md)。既有更新功能保留，內網更新請見 [Gitea 部署、同步與通道核准指南](docs/GITEA_UPDATES.md)。
 
 ## 1. 五分鐘試玩：先用模擬器
 
-1. 待 [GitHub Actions 安裝檔](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml) 中 `codex/barcode-first-ui` 分支對應的 Windows Build 成功後，下載 `HF811Collector-win-x64-Setup` Artifact，解壓縮並執行 `HF811Collector-win-x64-Setup.exe`；可用隨附 `SOURCE.txt` 核對來源 commit。
+1. 下載 [2.6.0 候選版安裝檔](https://github.com/postmanjhan-star/data-collector/actions/runs/49234045767/artifacts/16725204608)，解壓縮並執行 `HF811Collector-win-x64-Setup.exe`；可用隨附 `SOURCE.txt` 核對來源 commit，以 `SHA256SUMS.txt` 核對檔案。GitHub Artifact 下載需登入，之後的版本可由 [Windows Build](https://github.com/postmanjhan-star/data-collector/actions/workflows/build-windows.yml) 取得。
 2. 選擇 **僅目前使用者**（通常不需管理員）或 **所有使用者**（需要 UAC 管理員權限），從開始選單開啟 **HF811 Collector**。首次啟動若出現快速設定精靈，可按 **取消**，再依下列流程試玩。
 3. 開啟右上角 **設定 ▾ → 設備與模式**，在「使用模式」選 **測試模式**，按 **套用模式**。若收集或模擬器正在運作，請先停止兩者。
 4. 按 **← 返回掃描清單**，再按測試工具列的 **準備離線測試**。確認後選擇單掃或上下雙掃；程式會建立獨立測試草稿、停用上傳，並**自動返回設備與模式頁**。
@@ -22,8 +22,8 @@ Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、
 ## 2. 設定真實 HF811
 
 1. 停止模擬器與 Collector，先確認 HF811 的網路線、IP、TCP Server/Client 模式、Port 和實際條碼結尾符。
-2. 開啟 **設定 ▾ → 設備與模式 → 管理全部掃描設備**，按 **搜尋 TCP**，選自己的乙太網路介面，在有權限的內網網段尋找候選主機。**Port 開啟不代表一定是 HF811**；請與設備商 DataMax Plus 的結果核對。搜尋不會更改掃描器參數。
-3. 在設備清單選擇或新增 **TCP 主動連線**，填入真實 IP、已核對的 Port 與 Framing，指定設備代號和上掃／下掃角色，再按 **套用設備設定**。
+2. 開啟 **設定 ▾ → 設備與模式 → 管理全部掃描設備**，先選取或新增一台 **TCP 主動連線** 設備，再按 **搜尋 TCP**。選自己的乙太網路介面，在有權限的內網網段尋找候選主機。**Port 開啟不代表一定是 HF811**；請與設備商 DataMax Plus 的結果核對。搜尋不會更改掃描器參數。
+3. 選取設備列，在右側屬性欄填入真實 IP（Host）、已核對的 Port 與 Framing，指定設備代號和上掃／下掃角色，再按 **套用設備設定**。若剛完成模擬，請把原模擬列改為實機設定，或移除不用的模擬列；清單內不可留有本機 TCP 模擬設備。
 4. 在「使用模式」選 **正式模式**，按 **套用模式**；回到掃描清單後按 **啟動收集**。若已註冊 SODA，切換環境時需使用目標環境的註冊碼。
 5. 掃描 3–5 個實際條碼，直接核對每列來源、完整值與讀取結果，並確認沒有截斷、黏包及重複誤判。拔線／復線測試重連。
 
@@ -53,6 +53,8 @@ Framing、ReconnectMs 與 IdleGapMs 在「管理全部掃描設備」中選取�
 | **NOREAD 值 NoReadValue** | `NOREAD` | 當收到這個文字時標記 `is_no_read`；設備若未輸出資料，Collector 不能自行判斷讀碼失敗 |
 | **本機 API Port ApiPort** | `8088` | 提供本機查詢，**不是公司伺服器的接收 Port** |
 | **SQLite 路徑 DatabasePath** | 空白 | 留空使用預設資料庫 `%LOCALAPPDATA%\HF811Collector\data\scans.sqlite3`；除非有明確維運需求，建議留白 |
+
+表格的 SQLite 路徑是基礎路徑；已套用測試／正式環境時，程式會使用對應的獨立衍生檔名，保留舊版資料庫。資料維護會依已儲存的環境選擇實際資料庫。
 
 Collector 啟動後，在**同一台電腦**可開啟：
 
