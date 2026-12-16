@@ -113,6 +113,7 @@ internal sealed partial class MainForm
                 var next = Candidate();
                 next.Save(ReleaseUpdater.SourcePath);
                 _source = next;
+                _updateMode = ReleaseUpdater.LoadMode(next.Channel);
                 _available = _staged = null;
                 SetUpdateStatus("已儲存來源，請重新檢查更新。");
                 dialog.DialogResult = DialogResult.OK;

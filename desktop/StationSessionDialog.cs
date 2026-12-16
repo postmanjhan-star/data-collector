@@ -60,7 +60,7 @@ internal sealed class StationSessionDialog : Form
         _autoOpen = autoOpen;
         _server = inputs != null ? new SmtStationServer(inputs, store!) : production ? new SmtStationServer(usb!, store!) :
             new SmtStationServer(usb!.Url, usb.Id, selected != null, usb.Role);
-        Text = (production ? "SMT 正式過站 · " : "SMT 測試預覽 · 不過站 · ") + (inputs?.Source ?? usb!.Id);
+        Text = (production ? "MES 正式過站 · " : "MES 預覽 · 不過站 · ") + (inputs?.Source ?? usb!.Id);
         _status.Text = "正在啟動本機連線…";
         Font = new Font("Microsoft JhengHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
@@ -73,9 +73,9 @@ internal sealed class StationSessionDialog : Form
         foreach (int h in new[] { 38, 66, 48, 56, 68 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
         grid.Controls.Add(_status, 0, 0);
         grid.Controls.Add(new Label { Dock = DockStyle.Fill, Text = inputs != null ?
-            (production ? "在網頁鎖定站點、填妥工號，確認「開始正式過站」後再掃碼。" : "請直接用掃描器測試，並在網頁查看條碼與方向。") +
+            (production ? "首次設定線別與站點，輸入工號按 Enter。看到「正式過站中」再掃碼。" : "請直接用掃描器測試，並在網頁查看條碼與方向。") +
                 "\n請保持此視窗開啟，任一已啟用的掃描器連線即可使用。" : production ?
-            "USB · 2D BarCode Scanner。請保持此視窗開啟。\n在網頁鎖定站點、填妥工號，確認「開始正式過站」後再掃碼。" : selected != null ?
+            "USB · 2D BarCode Scanner。請保持此視窗開啟。\n首次設定線別與站點，輸入工號按 Enter。看到「正式過站中」再掃碼。" : selected != null ?
             "本次使用 2D BarCode Scanner（27DD / 0104）。原綁定不變。\n連線後直接掃描測試條碼，結果將顯示在 NAS 網頁。" :
             "僅接收下方輸入框的文字，不辨識實體鍵盤來源。\n掃描後按 Enter 或「傳送預覽」，結果會顯示在 NAS 網頁。" }, 0, 1);
         if (inputs == null) grid.Controls.Add(_barcode, 0, 2);
@@ -93,7 +93,7 @@ internal sealed class StationSessionDialog : Form
         row.Controls.AddRange(new Control[] { _send, _sample, _open });
         grid.Controls.Add(row, 0, 3);
         grid.Controls.Add(new Label { Dock = DockStyle.Fill, ForeColor = production ? Color.Firebrick : Color.Teal, Text = production ?
-            "正式模式 · 過站結果以 MES 網頁為準。本機只保存原始掃碼。\n結束時請先在網頁暫停過站，再關閉此視窗。" :
+            "MES 正式 · 過站結果以網頁為準，不傳送到 SODA。\n結束時請先在網頁暫停過站，再關閉此視窗。" :
             "僅供測試。不保留條碼、不發送 MQTT 或寫入 MES。\n關閉此視窗即可釋放 3010，回到主程式啟動收集。" }, 0, 4);
         Controls.Add(grid);
         _sample.Visible = inputs == null && !production;
@@ -156,7 +156,7 @@ internal sealed class StationSessionDialog : Form
         _open.Enabled = !connected;
         _sample.Enabled = _send.Enabled = connected && _store == null;
         _status.Text = connected ? (_production ? "正式模式 · 網頁已連線" : "網頁已連線 · 僅預覽") : "請開啟過站網頁，等待連線完成。";
-        if (connected && _inputs == null) _barcode.Focus();
+        if (connected && _inputs == null && !_production) _barcode.Focus();
         if (_autoOpen && !connected) LaunchPage();
         _autoOpen = false;
     }

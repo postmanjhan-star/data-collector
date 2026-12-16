@@ -54,6 +54,23 @@ internal static class SmtStationSelfTest
                 await CheckSession(cfg.ToCore(), store);
             const string scanner = @"\\?\HID#VID_27DD&PID_0104#private-test-endpoint";
             var usb = new UsbStation(Page, "scanner-1", scanner, "enter", true);
+            var saved = new StationChoices { Url = Page, UsbEndpoint = scanner, UsbRole = "bottom" };
+            if (saved.ResumeMes) throw new Exception("Legacy settings must not start a production station");
+            saved.Destination = "mes";
+            var restored = UnifiedDeviceModel.Clone(saved);
+            if (!restored.ResumeMes || restored.RestoreUsb(original, new[] { scanner }).Role != "bottom")
+                throw new Exception("Station startup selection did not round-trip");
+            try
+            {
+                restored.RestoreUsb(original, new[] { scanner + "-other" });
+                throw new Exception("Resumed USB with a different scanner");
+            }
+            catch (InvalidOperationException) { }
+            saved.AutoOpen = false;
+            if (saved.ResumeMes) throw new Exception("Station opt-out ignored");
+            saved.AutoOpen = true;
+            saved.Destination = "mqtt";
+            if (saved.ResumeMes) throw new Exception("MQTT is not MES");
             var current = UnifiedDeviceModel.Clone(preview);
             current.Edge!.Devices.Clear();
             current.Edge.Devices.Add(new EdgeScannerProfile { DeviceId = "LINE-A", Endpoint = scanner, Framing = "tab" });
@@ -176,6 +193,7 @@ internal static class SmtStationSelfTest
             var hello = await Read();
             var status = await Read();
             if (hello.GetProperty("mode").GetString() != (inputs.Production ? "mes" : "preview") ||
+                hello.GetProperty("operatorStart").GetBoolean() != inputs.Production ||
                 !status.GetProperty("any_connected").GetBoolean() || status.GetProperty("ports").GetArrayLength() != profiles.Count)
                 throw new InvalidOperationException("Active input count or mode incorrect");
             for (int i = 0; i < profiles.Count; i++)
@@ -247,6 +265,7 @@ internal static class SmtStationSelfTest
             var hello = await Read();
             var status = await Read();
             if (hello.GetProperty("mode").GetString() != (cfg.Edge.TestMode ? "preview" : "mes") ||
+                hello.GetProperty("operatorStart").GetBoolean() != (usb != null) ||
                 status.GetProperty("any_connected").GetBoolean() != (usb == null) ||
                 status.GetRawText().Contains("private-test-endpoint") || status.GetRawText().Contains("remote") ||
                 server.Preview("INVALID") ||

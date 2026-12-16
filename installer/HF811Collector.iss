@@ -1,7 +1,7 @@
 ; Windows 10 x64, dual install scope (current user or all users).
 ; All users requires UAC elevation. Data stays per logged-in Windows user.
 #define AppName "HF811 Collector"
-#define AppVersion "2.11.0"
+#define AppVersion "2.12.0"
 
 [Setup]
 AppId={{E28955B5-B36E-4F4B-B73D-5128A25D87C9}
@@ -59,7 +59,7 @@ Name: "{autostartup}\HF811 Collector"; Filename: "{app}\HF811Collector.Desktop.e
 
 [Run]
 Filename: "{app}\HF811Collector.Desktop.exe"; Description: "開啟 HF811 Collector 設定主視窗"; Flags: nowait postinstall skipifsilent runasoriginaluser
-Filename: "{app}\HF811Collector.Desktop.exe"; Flags: nowait runasoriginaluser; Check: ReopenCollector
+Filename: "{app}\HF811Collector.Desktop.exe"; Parameters: "{code:ResumeArguments}"; Flags: nowait runasoriginaluser; Check: ReopenCollector
 
 [Code]
 function OpenProcess(Access: LongWord; Inherit: Boolean; ID: LongWord): THandle;
@@ -85,6 +85,13 @@ begin
       CloseHandle(Parent);
     end;
   end;
+end;
+
+function ResumeArguments(Param: String): String;
+begin
+  Result := '';
+  if WizardSilent and (ExpandConstant('{param:RESUMEBACKGROUND|0}') = '1') then
+    Result := '--background';
 end;
 
 function ReopenCollector(): Boolean;

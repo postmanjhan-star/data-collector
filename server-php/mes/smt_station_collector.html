@@ -51,7 +51,7 @@ window.SmtPageInit = function () {
   app.innerHTML =
     '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">' +
       '<div><h4 class="smt-page-title mb-0">過站作業（Data Collector）</h4>' +
-      '<div class="smt-subtitle">支援 COM、USB 與 Network（TCP）掃描器。Panel 過站時會同步處理每片 PCB。</div></div>' +
+      '<div class="smt-subtitle">MES 網頁過站（Web API） · 此頁顯示過站結果，SODA 收碼狀態另看桌面。</div></div>' +
       '<div class="d-flex flex-wrap align-items-center gap-3">' +
         '<div class="small">系統 <span id="sysStatus" class="badge text-bg-secondary">連線中...</span></div>' +
         '<div class="small" id="comStatus">掃描器未連線</div>' +
@@ -72,11 +72,12 @@ window.SmtPageInit = function () {
             '<div class="col-6 col-md-2"><label class="form-label small text-muted">面別</label>' +
               '<select class="form-select" id="side" disabled title="面別由系統依綁定／換面自動判定"><option value="">自動</option></select></div>' +
             '<div class="col-6 col-md-2"><label class="form-label small text-muted">工號</label>' +
-              '<input class="form-control" id="operator" autocomplete="off"></div>' +
+              '<input class="form-control" id="operator" autocomplete="off" disabled></div>' +
             '<div class="col-12 col-md-2">' +
               '<button class="btn btn-outline-primary w-100" id="lockBtn"><i class="bi bi-lock me-1"></i>鎖定</button></div>' +
           '</div>' +
           '<div class="smt-hint mt-2" id="stationInfo"></div>' +
+          '<div class="small fw-bold text-danger mt-2" id="operatorHint" role="status"></div>' +
         '</div></div>' +
         '<div class="card mb-3"><div class="card-header"><i class="bi bi-clipboard-check me-2"></i>過站結果</div>' +
           '<div class="card-body">' +
@@ -131,9 +132,8 @@ window.SmtPageInit = function () {
   var scanDisplay = Smt.el('scanDisplay');
   var LOCK_KEY = 'smt_station_collector_lock';
   var stationLocked = false;
-  operatorEl.value = Smt.getOperator();
-  if (query.get('line')) { lineEl.value = query.get('line'); }
-  if (query.get('station')) { stationEl.dataset.lock = query.get('station'); }
+  var operatorStart = false, initialized = false, entryTimer = null, stationReady = false;
+  var operatorHint = Smt.el('operatorHint');
 
   // ---------- 站點鎖定 ----------
   function readSavedLock() {
@@ -148,12 +148,27 @@ window.SmtPageInit = function () {
   function clearSavedLock() {
     try { window.localStorage.removeItem(LOCK_KEY); } catch (e) {}
   }
-  if (!stationEl.dataset.lock) {
-    var savedLock = readSavedLock();
-    if (savedLock && savedLock.station) {
-      if (savedLock.line) { lineEl.value = savedLock.line; }
-      stationEl.dataset.lock = savedLock.station;
+  function initializeStation() {
+    if (initialized) return;
+    initialized = true;
+    if (operatorStart) {
+      // Never promote a preview selection, URL parameter or old operator into a live session.
+      LOCK_KEY = 'smt_mes_station:' + location.pathname;
+      operatorEl.value = '';
+      operatorEl.placeholder = '工號 + Enter';
+    } else {
+      operatorEl.value = mode === 'mes' ? Smt.getOperator() : '';
+      if (query.get('line')) lineEl.value = query.get('line');
+      if (query.get('station')) stationEl.dataset.lock = query.get('station');
     }
+    if (!stationEl.dataset.lock) {
+      var savedLock = readSavedLock();
+      if (savedLock && savedLock.station && Array.from(lineEl.options).some(function (o) { return o.value === savedLock.line; })) {
+        lineEl.value = savedLock.line;
+        stationEl.dataset.lock = savedLock.station;
+      }
+    }
+    loadStations();
   }
 
   function applyLockState(locked, meta) {
@@ -166,7 +181,7 @@ window.SmtPageInit = function () {
       badge.textContent = '已鎖定 ' + (stationEl.value || '—');
       badge.className = 'badge text-bg-primary';
       lockBtn.className = 'btn btn-outline-secondary w-100';
-      lockBtn.innerHTML = '<i class="bi bi-unlock me-1"></i>解除';
+      lockBtn.innerHTML = operatorStart ? '變更站點' : '<i class="bi bi-unlock me-1"></i>解除';
       if (meta) { saveLock(meta); }
     } else {
       stationEl.dataset.lock = '';
@@ -182,6 +197,8 @@ window.SmtPageInit = function () {
   function stationName(item) { return item.station_name || item.name || stationKey(item); }
 
   function loadStations() {
+    stationReady = false;
+    refreshControls();
     lineEl.disabled = true;
     stationEl.innerHTML = '<option value="">載入中...</option>';
     Smt.apiGet('smt_get_station_names.php', { for_line: lineEl.value }).then(function (res) {
@@ -207,7 +224,7 @@ window.SmtPageInit = function () {
         Smt.el('stationInfo').textContent = '此產線沒有可過站的中間站點（已排除首站與最終站）。';
         return;
       }
-      stationEl.innerHTML = list.map(function (item) {
+      stationEl.innerHTML = (operatorStart ? '<option value="">請選擇站點</option>' : '') + list.map(function (item) {
         var key = stationKey(item);
         var label = key + '　' + stationName(item);
         return '<option value="' + Smt.esc(key) + '">' + Smt.esc(label) + '</option>';
@@ -223,12 +240,15 @@ window.SmtPageInit = function () {
       } else {
         applyLockState(false);
       }
+      stationReady = true;
       showStationInfo();
     }).catch(function (err) {
       stationEl.innerHTML = '<option value="">載入失敗</option>';
       Smt.el('stationInfo').textContent = Smt.errText(err);
     }).finally(function () {
       lineEl.disabled = stationLocked;
+      refreshControls();
+      focusOperator();
     });
   }
 
@@ -467,17 +487,35 @@ window.SmtPageInit = function () {
   var mode = '', armed = null, waiting = [], lastSeen = new Map(), running = false, lastStatus = 0;
   var startButton = Smt.el('startStation'), modeText = Smt.el('modeText'), warning = Smt.el('stationWarning');
   var pendingList = Smt.el('pendingList');
+  function canStart() {
+    return mode === 'mes' && !document.hidden && stationReady && lineEl.value && stationEl.value &&
+      conn.system && comStatus && comStatus.any_connected && Date.now() - lastStatus <= 6000 && !armed && !running;
+  }
+  function focusOperator() {
+    if (operatorStart && canStart() && !operatorEl.disabled) operatorEl.focus();
+  }
   function refreshControls() {
+    startButton.hidden = mode === 'preview' || (operatorStart && !armed);
+    lockBtn.hidden = operatorStart && (!stationLocked || !!armed);
     startButton.disabled = !armed && (mode !== 'mes' || !conn.system || !comStatus || !comStatus.any_connected || running);
     startButton.textContent = armed ? '暫停過站' : '開始正式過站';
-    modeText.textContent = armed ? '正式過站中' : mode === 'mes' ? '正式模式 · 待確認' :
-      mode === 'preview' ? '實機預覽 · 不過站' : '未連線 · 不過站';
+    modeText.textContent = armed ? '正式過站中' : mode === 'mes' ? (operatorStart ? 'MES 正式 · 尚未過站' : 'MES 正式 · 待確認') :
+      mode === 'preview' ? 'MES 預覽 · 不過站' : '未連線 · 不過站';
     modeText.className = armed ? 'badge text-bg-danger' : 'badge text-bg-secondary';
     lockBtn.disabled = !!armed || running;
-    operatorEl.disabled = mode !== 'mes' || !!armed || running;
+    operatorEl.disabled = mode !== 'mes' || !!armed || running || (operatorStart && !canStart());
+    operatorHint.textContent = mode === 'preview' ? '只顯示條碼，不寫入 MES。' :
+      !operatorStart || mode !== 'mes' ? '' : armed ? '掃碼將寫入 MES。換班或變更站點請先暫停過站。' :
+      running ? '正在等待上一筆結果，請勿掃碼。' :
+      !stationReady || !stationEl.value ? '首次使用請選擇線別與站點。' :
+      !comStatus || !comStatus.any_connected ? '等待掃描器連線。' :
+      '請用鍵盤輸入本班工號並按 Enter，看到「正式過站中」後再掃碼。';
     pendingList.textContent = '等待送出 ' + waiting.length + ' 筆';
   }
   function pause(reason) {
+    clearTimeout(entryTimer);
+    entryTimer = null;
+    if (operatorStart) operatorEl.value = '';
     armed = null;
     if (waiting.length) reason += '　未送出，請核對：' + waiting.map(function (s) {return s.code;}).join('、');
     waiting = [];
@@ -489,20 +527,43 @@ window.SmtPageInit = function () {
     }
     refreshControls();
   }
-  startButton.onclick = function () {
-    if (armed) { pause('已暫停。'); return; }
-    if (document.hidden || mode !== 'mes' || running || !conn.system || !comStatus || !comStatus.any_connected) return;
-    if (!stationLocked || !stationEl.value || !operatorEl.value.trim()) {
+  function startPassing() {
+    if (!canStart()) return;
+    if ((!stationLocked && !operatorStart) || !operatorEl.value.trim()) {
       Smt.toast('請先鎖定站點、填入工號。', 'warning'); return;
     }
     var context = lineEl.value + ' / ' + stationEl.value + ' / ' + operatorEl.value.trim();
-    if (!window.confirm('即將寫入 MES 過站紀錄，可能累計治具過爐次數。確認線別、站點及工號：' + context + '？')) return;
+    if (!operatorStart && !window.confirm('即將寫入 MES 過站紀錄，可能累計治具過爐次數。確認線別、站點及工號：' + context + '？')) return;
+    if (!canStart()) return;
+    if (operatorStart) {
+      applyLockState(true, { line: lineEl.value, station: stationEl.value });
+      setResult('idle', '等待掃描', context);
+    }
     // A USB scanner's Enter suffix must not click the now-focused pause button.
     startButton.blur();
     armed = { context: context, since: Date.now() };
     lastSeen.clear();
     refreshControls();
+  }
+  startButton.onclick = function () {
+    if (armed) { pause('已暫停，請核對過站結果。'); focusOperator(); return; }
+    if (!operatorStart) startPassing();
   };
+  function cancelEntry() {
+    clearTimeout(entryTimer);
+    entryTimer = null;
+  }
+  operatorEl.addEventListener('input', cancelEntry);
+  operatorEl.addEventListener('keydown', function (event) {
+    if (!operatorStart || event.key !== 'Enter' || event.isComposing || event.repeat) return;
+    event.preventDefault();
+    if (!canStart() || !operatorEl.value.trim()) return;
+    cancelEntry();
+    // USB keyboard emulation also sends Enter. Allow the paired raw scan event to veto it.
+    if (comStatus.ports.some(function (p) { return /^USB /.test(p.port); })) {
+      entryTimer = setTimeout(function () { entryTimer = null; startPassing(); }, 600);
+    } else startPassing();
+  });
   async function drain() {
     if (running) return;
     running = true;
@@ -538,6 +599,11 @@ window.SmtPageInit = function () {
     var now = Date.now();
     var invalid = !code || scan.noRead || code.toUpperCase() === 'NOREAD' || !code.split(',')[0].trim();
     if (!armed) {
+      if (operatorStart && /^USB /.test(scan.port || '')) {
+        cancelEntry();
+        operatorEl.value = '';
+        focusOperator();
+      }
       if (!running) setResult('idle', invalid ? '未讀取 · 不過站' : '僅預覽 · 未送出', code + '　' + label);
       return;
     }
@@ -577,11 +643,17 @@ window.SmtPageInit = function () {
       var data = JSON.parse(ev.data);
       if (data.type === 'ready') {
         if (data.mode !== 'preview' && data.mode !== 'mes') { channel.close(); return; }
+        operatorStart = data.mode === 'mes' && data.operatorStart === true;
+        comStatus = null;
         mode = data.mode; lastStatus = Date.now(); setSystemStatus(true); refreshControls();
+        initializeStation();
       } else if (data.type === 'status') {
+        var justConnected = !comStatus || !comStatus.any_connected;
         lastStatus = Date.now(); setComStatus(data);
         if (armed && !data.any_connected) pause('設備已離線。');
+        else if (operatorStart && !data.any_connected) { cancelEntry(); operatorEl.value = ''; }
         refreshControls();
+        if (justConnected) focusOperator();
       } else if (data.type === 'scan') {
         receive(data);
       } else { pause('事件過多或格式不符，請核對本機紀錄。'); channel.close(); }
@@ -602,7 +674,8 @@ window.SmtPageInit = function () {
     }, 1500);
   }
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && armed) pause('已切換視窗，請重新確認站點後再開始。');
+    if (document.hidden && (armed || entryTimer)) pause('已切換視窗，請重新確認站點後再開始。');
+    if (!document.hidden) { refreshControls(); focusOperator(); }
   });
   refreshControls();
 
@@ -632,7 +705,7 @@ window.SmtPageInit = function () {
     if (!barcode) { return; }
     if (!station) { Smt.toast('請先選擇站點', 'warning'); stationEl.focus(); return; }
     if (!operatorId) { Smt.toast('請輸入工號', 'warning'); operatorEl.focus(); return; }
-    Smt.setOperator(operatorId);
+    if (!operatorStart) Smt.setOperator(operatorId);
     var payload = {
       station: station,
       barcode: barcode,
@@ -716,11 +789,19 @@ window.SmtPageInit = function () {
   }
 
   // ---------- 事件綁定 ----------
-  lineEl.addEventListener('change', loadStations);
-  stationEl.addEventListener('change', showStationInfo);
+  function resetOperator() {
+    cancelEntry();
+    if (operatorStart) operatorEl.value = '';
+  }
+  lineEl.addEventListener('change', function () { resetOperator(); loadStations(); });
+  stationEl.addEventListener('change', function () {
+    resetOperator(); showStationInfo(); refreshControls(); focusOperator();
+  });
   lockBtn.addEventListener('click', function () {
     if (stationLocked) {
+      resetOperator();
       applyLockState(false);
+      refreshControls();
       showStationInfo();
       Smt.toast('已解除站點鎖定', 'success');
       return;
@@ -741,7 +822,6 @@ window.SmtPageInit = function () {
   renderHistory();
   updateScannerHint();
   initSocket();
-  loadStations();
 };
 Smt.start();
 </script>

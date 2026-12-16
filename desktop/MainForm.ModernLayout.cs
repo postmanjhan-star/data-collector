@@ -57,7 +57,7 @@ internal sealed partial class MainForm
         var title = MLabel("Data Collector", 15, true, InkModern);
         // WinForms can start at 144 DPI with unscaled absolute grid columns.
         header.ColumnStyles[0].Width = Math.Max(180, TextRenderer.MeasureText(title.Text, title.Font).Width + 12);
-        header.ColumnStyles[1].Width = Math.Max(110, TextRenderer.MeasureText("模式未設定", _environmentBadge.Font).Width + 10);
+        header.ColumnStyles[1].Width = Math.Max(110, TextRenderer.MeasureText("MQTT 正式", _environmentBadge.Font).Width + 14);
         title.Name = "AppHeading";
         header.Controls.Add(title, 0, 0);
         _environmentBadge.Name = "AppSubtitle";
@@ -121,7 +121,7 @@ internal sealed partial class MainForm
         _syncPage = BuildSyncPage();
         _pageHost.Controls.AddRange(new Control[] { _overviewPage, _settingsPage, _logsPage, _syncPage });
         _shell.Controls.Add(_pageHost, 0, 2);
-        var footer = MLabel("網頁過站請選「設定 → 掃描與傳送設定」。主畫面顯示收集紀錄，過站結果請看 MES。", 8.5f, false, MutedModern);
+        var footer = MLabel("SODA 確認代表已收到條碼。MES 過站結果請看網頁。切換用途請選「設定 → 掃描與傳送設定」。", 8.5f, false, MutedModern);
         _shell.Controls.Add(footer, 0, 3);
         SwitchPage(0);
         ResumeLayout(true);

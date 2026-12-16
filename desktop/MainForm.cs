@@ -120,21 +120,24 @@ internal sealed partial class MainForm : Form
         UpdateButtons();
     }
 
-    protected override void OnShown(EventArgs e)
+    protected override async void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        if (!_startHidden && _offerInitialSetup)
-        {
-            _offerInitialSetup=false;
-            BeginInvoke((Action)(() => ShowSetupWizard()));
-        }
+        if (_updateTimer == null) return; // Layout tests never use workstation settings.
+        await Task.Yield();
+        if (_closingForReal || IsDisposed || !CanMaintainData) return;
+        if (await OfferStartupUpdateAsync() || _closingForReal || IsDisposed) return;
+        _updateTimer.Start();
+        if (!CanMaintainData || ResumeStation()) return;
         if (_startHidden)
         {
-            BeginInvoke((Action)(() =>
-            {
-                Hide();
-                StartCollector();
-            }));
+            Hide();
+            StartCollector();
+        }
+        else if (_offerInitialSetup)
+        {
+            _offerInitialSetup=false;
+            ShowSetupWizard();
         }
     }
 
@@ -336,7 +339,7 @@ internal sealed partial class MainForm : Form
 
     private void StartCollector()
     {
-        if (_collectorCts != null || _stopping || _maintenanceBusy || _closingForReal) return;
+        if (_stationActive || _collectorCts != null || _stopping || _maintenanceBusy || _closingForReal) return;
         if (!SaveSettings(notify: false)) return;
 
         try
@@ -610,6 +613,12 @@ internal sealed partial class MainForm : Form
 
     private void RestoreWindow()
     {
+        if (_sessionWindow is { IsDisposed: false } session)
+        {
+            session.WindowState = FormWindowState.Normal;
+            session.Activate();
+            return;
+        }
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -647,7 +656,7 @@ internal sealed partial class MainForm : Form
 
     private async Task ExitApplicationAsync()
     {
-        if (_closingForReal) return;
+        if (_closingForReal || _stationActive) return;
         _closingForReal = true;
         _updateLifetime.Cancel();
         _tray.Visible = false;

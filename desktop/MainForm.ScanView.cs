@@ -88,7 +88,7 @@ internal sealed partial class MainForm
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,
             Math.Max(150, TextRenderer.MeasureText(_quickTest.Text, _quickTest.Font).Width + 20)));
-        tools.Controls.Add(MLabel("測試模式 · 使用獨立測試資料", 9.5f, true, Warning), 0, 0);
+        tools.Controls.Add(MLabel("收集測試 · 僅測試收碼與傳送，MES 過站請看網頁", 9.5f, true, Warning), 0, 0);
         PrepareAction(_simulate, "模擬掃描", Color.White, InkModern);
         _simulate.Margin = new Padding(4);
         _simulate.Click += async (_, _) => await ToggleSimulatorAsync();
@@ -192,7 +192,8 @@ internal sealed partial class MainForm
     private void RefreshOperatorMode()
     {
         bool test = _edge?.TestMode == true;
-        _environmentBadge.Text = _edge is null ? "模式未設定" : test ? "測試模式" : "正式模式";
+        _environmentBadge.Text = _edge is null ? "模式未設定" :
+            (_edge.IsManaged ? "SODA" : _edge.MqttEnabled ? "MQTT" : "收集") + (test ? " 測試" : " 正式");
         _environmentBadge.ForeColor = test || _edge is null ? Warning : BlueModern;
         _testTools.Visible = test;
         if (_scanLayout != null) _scanLayout.RowStyles[0].Height = test ? LogicalToDeviceUnits(46) : 0;

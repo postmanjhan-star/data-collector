@@ -32,7 +32,7 @@ internal sealed partial class MainForm
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        panel.Controls.Add(MLabel("使用模式", 10, true, InkModern), 0, 0);
+        panel.Controls.Add(MLabel("收集環境", 10, true, InkModern), 0, 0);
         _environmentChoice.Margin = new Padding(4, 6, 12, 4);
         _applyEnvironmentButton.Name = "ApplyEnvironmentAction";
         _applyEnvironmentButton.Margin = new Padding(0, 2, 0, 2);
@@ -84,7 +84,7 @@ internal sealed partial class MainForm
                 ? "沿用既有收集與同步設定，尚未選定測試或正式環境。選擇後按「套用模式」。"
                 : _edge is { ManagedMqtt: true } && selected != current
                     ? "切換環境需使用目標環境的 SODA 註冊碼。既有紀錄保留，切換後重新啟動收集。"
-                    : "測試與正式紀錄分開保存；測試模式顯示模擬工具。選擇後按「套用模式」。";
+                    : "此處切換收集與 SODA 環境。MES 網頁另在「掃描與傳送設定」選擇預覽或正式過站。";
     }
 
     private void ChangeEnvironment()

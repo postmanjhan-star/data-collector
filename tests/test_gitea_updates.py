@@ -2,11 +2,14 @@ import base64
 import hashlib
 import json
 import unittest
+import zipfile
+from unittest.mock import patch
 from urllib.error import HTTPError
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.gitea_updates import ASSET, Gitea, local_build, validate
+from tools import publish_collector as gui
 
 SERVER = "https://git.example.test:8443/git"
 REPO = "smt/collector"
@@ -43,7 +46,7 @@ class FakeGitea:
             self.test.assertIn("stable", self.files)
             self.release.update(body)
             return json.dumps(self.release)
-        if path == "/releases/tags/v2.5.1" and self.release:
+        if self.release and path == "/releases/tags/" + self.release["tag_name"]:
             return json.dumps(self.release)
         if path == f"/releases/7/assets?name={ASSET}":
             self.test.assertEqual(body, SETUP)
@@ -157,6 +160,63 @@ class UpdateTests(unittest.TestCase):
                         dict(size=268435457), dict(source="bad"), dict(sha256="bad"), dict(build=False)]:
             with self.assertRaises(ValueError):
                 validate(dict(BUILD, **changes))
+
+    def test_auto_detect_and_publish_other_versions(self):
+        settings = dict.fromkeys(gui.FIELDS, "")
+        settings.update(Server=SERVER, Repository=REPO)
+        with TemporaryDirectory() as tmp, patch.object(gui, "Http", return_value=self.http):
+            path = Path(tmp) / "different-name.zip"
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("SOURCE.txt", ("\ufeffSource commit: " + "b" * 40 +
+                                                "\r\nBuild ID: 4528\r\nVersion: 3.12.7.0\r\n").encode())
+                archive.writestr("SHA256SUMS.txt", f"SHA256 {BUILD['sha256'].upper()}  {ASSET}")
+                archive.writestr(ASSET, SETUP)
+            package = gui.inspect_artifact(path)
+            self.assertEqual(package[0], dict(BUILD, version="3.12.7", build=4528, source="b" * 40))
+            self.assertEqual(package[2], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertFalse(self.http.writes)
+            with self.assertRaises(ValueError):
+                local_build(path, "2.5.1", "b" * 40, 4528)
+            gui.publish(settings, "fake", package, False)
+            self.assertEqual(set(self.http.files), {"test"})
+            self.assertEqual(self.http.release["tag_name"], "v3.12.7")
+            gui.publish(settings, "fake", package, True)
+            self.assertEqual(self.http.files["stable"], self.http.files["test"])
+
+    def test_reject_bad_archive_and_unsafe_members(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.zip"
+            for problem in ("commit", "checksum", "extra", "missing"):
+                with zipfile.ZipFile(path, "w") as archive:
+                    commit = "x" if problem == "commit" else BUILD["source"]
+                    archive.writestr("SOURCE.txt", f"Source commit: {commit}\nBuild ID: 123\nVersion: 2.5.1.0")
+                    archive.writestr("SHA256SUMS.txt", f"SHA256 {BUILD['sha256']}  {ASSET}")
+                    if problem == "extra":
+                        archive.writestr("../outside", "bad")
+                    if problem != "missing":
+                        archive.writestr(ASSET, SETUP if problem != "checksum" else b"different")
+                with self.assertRaises(ValueError):
+                    gui.inspect_artifact(path)
+            self.assertFalse(self.http.writes)
+
+    def test_isolated_publisher_settings(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "updates").mkdir()
+            source = home / "updates" / "source.json"
+            original = json.dumps(dict(Server=SERVER, Repository=REPO, ProtectedToken="reader"))
+            source.write_text(original)
+            settings = gui.load_settings(home)
+            self.assertEqual(set(settings), set(gui.FIELDS))
+            self.assertEqual(settings["Server"], SERVER)
+            settings.update(Repository="new/project", token="transient")
+            gui.save_settings(home, settings)
+            self.assertEqual(gui.load_settings(home)["Repository"], "new/project")
+            self.assertNotIn("transient", (home / "publisher.json").read_text())
+            self.assertEqual(source.read_text(), original)
+            for bad in (dict(Server="http://untrusted"), dict(CaFile="missing"), dict(Fingerprint="bad")):
+                with self.assertRaises(ValueError):
+                    gui.validate_settings(dict(settings, **bad))
 
 
 if __name__ == "__main__":

@@ -92,7 +92,7 @@ internal sealed partial class MainForm
             form.SwitchPage(0);
             form.PerformLayout();
             Application.DoEvents();
-            AssertScanView(form._environmentBadge.Text == "正式模式" && !form._testTools.Visible &&
+            AssertScanView(form._environmentBadge.Text == "收集 正式" && !form._testTools.Visible &&
                 !form._simulate.Visible && !form._quickTest.Visible && form._stop.Visible && !form._start.Visible,
                 "Production view must show its active mode and a single stop action");
             AssertScanView(!form._environmentChoice.Enabled && !form._applyEnvironmentButton.Enabled,
@@ -183,17 +183,23 @@ internal sealed partial class MainForm
                 form._shownScans.Count == 0 && form._latestByDevice.Count == 0 &&
                 form._selectedBarcode.Text.Length == 0 && form._scanSettingsSnapshot is null,
                 "Applying another environment must clear the previous environment's display snapshot");
-            AssertScanView(form._environmentBadge.Text == "測試模式" && form._testTools.Visible &&
+            AssertScanView(form._environmentBadge.Text == "收集 測試" && form._testTools.Visible &&
                 form._simulate.Visible && form._quickTest.Visible,
                 "Test mode must explicitly show its test-only tools");
             form._environmentChoice.SelectedItem = form._environmentChoice.Items.Cast<EnvironmentChoice>()
                 .Single(c => c.Mode == CollectorEnvironmentMode.Production);
-            AssertScanView(form._environmentBadge.Text == "測試模式" && form._simulate.Visible && form._edge!.TestMode,
+            AssertScanView(form._environmentBadge.Text == "收集 測試" && form._simulate.Visible && form._edge!.TestMode,
                 "An unapplied mode dropdown must not change the active UI or environment");
             form.Apply(production);
             form.UpdateButtons();
-            AssertScanView(form._environmentBadge.Text == "正式模式" && !form._testTools.Visible && !form._simulate.Visible,
+            AssertScanView(form._environmentBadge.Text == "收集 正式" && !form._testTools.Visible && !form._simulate.Visible,
                 "Applying production mode must remove the test-only controls again");
+            form._edge!.ManagedMqtt = form._edge.MqttEnabled = true;
+            form._edge.TestMode = true;
+            form.RefreshOperatorMode();
+            AssertScanView(form._environmentBadge.Text == "SODA 測試", "SODA test status must be explicit");
+            form._stationActive = true;
+            AssertScanView(!form.CanMaintainData, "Never allow an installation during a station session");
         }
         finally { DisposeScanViewTestResources(form); }
     }

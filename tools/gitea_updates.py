@@ -8,6 +8,7 @@ import re
 import ssl
 import sys
 import uuid
+import zipfile
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
@@ -50,8 +51,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class Http:
-    def __init__(self, ca=None):
-        self.opener = build_opener(NoRedirect(), HTTPSHandler(context=ssl.create_default_context(cafile=ca)))
+    def __init__(self, ca=None, *, pinned_ca=None):
+        context = ssl.create_default_context(cafile=ca, cadata=pinned_ca)
+        self.opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
 
     def request(self, url, *, method="GET", body=None, auth=None, limit=1024 * 1024, redirect=None):
         headers = {"User-Agent": "Collector-Release-Sync"}
@@ -81,30 +83,64 @@ class Http:
         raise ValueError("Too many redirects")
 
 
-def local_build(folder, version, source, build):
-    """Use only the unpacked installer artifact from the reviewed CI run."""
-    folder = Path(folder)
-    version_key(version)
-    lines = (folder / "SOURCE.txt").read_text(encoding="utf-8-sig").splitlines()
-    require(lines == [f"Source commit: {source}", f"Build ID: {build}", f"Version: {version}.0"],
-            "Unexpected commit, CI build or version")
-    checksum = (folder / "SHA256SUMS.txt").read_text(encoding="ascii").strip()
+def _read_build(open_file, version, source, build):
+    def read(name, limit):
+        with open_file(name) as stream:
+            data = stream.read(limit + 1)
+        require(0 < len(data) <= limit, f"{name} 檔案大小不符")
+        return data
+
+    lines = read("SOURCE.txt", 4096).decode("utf-8-sig").splitlines()
+    metadata = re.fullmatch(r"Source commit: ([0-9a-f]{40})\nBuild ID: ([1-9][0-9]*)\nVersion: ([0-9.]+)\.0",
+                            "\n".join(lines))
+    require(metadata, "SOURCE.txt 格式不符，請選擇原始 Actions 安裝包")
+    commit, run, release = metadata.groups()
+    require((version is None or release == version) and (source is None or source == commit)
+            and (build is None or build == int(run)), "Unexpected commit, CI build or version")
+    checksum = read("SHA256SUMS.txt", 4096).decode("ascii").strip()
     match = re.fullmatch(r"SHA256 ([a-fA-F0-9]{64})  " + re.escape(ASSET), checksum)
     require(match, "Invalid installer checksum file")
-    path = folder / ASSET
-    manifest = validate(dict(schema=1, version=version, source=source, build=build,
-                             sha256=match[1].lower(), size=path.stat().st_size))
-    data = path.read_bytes()
+    data = read(ASSET, MAX_SIZE)
+    manifest = validate(dict(schema=1, version=release, source=commit, build=int(run),
+                             sha256=match[1].lower(), size=len(data)))
     verify(data, manifest)
     return manifest, data
 
 
+def read_archive(stream, version=None, source=None, build=None):
+    require(os.fstat(stream.fileno()).st_size <= MAX_SIZE + 1024 * 1024, "ZIP 超過安裝包上限")
+    try:
+        with zipfile.ZipFile(stream) as archive:
+            names = {ASSET, "SOURCE.txt", "SHA256SUMS.txt"}
+            require(sorted(archive.namelist()) == sorted(names), "請選擇 Actions 的 Setup ZIP，需包含安裝檔與兩份核對檔")
+            for item in archive.infolist():
+                require(item.file_size <= (MAX_SIZE if item.filename == ASSET else 4096)
+                        and not item.flag_bits & 1, "ZIP 內含過大或加密的檔案")
+            return _read_build(archive.open, version, source, build)
+    except zipfile.BadZipFile as error:
+        raise ValueError("ZIP 已損壞，請重新下載 Actions 安裝包") from error
+
+
+def local_build(folder, version=None, source=None, build=None):
+    """Read an Actions ZIP in memory or an unpacked directory. Never extract or run files."""
+    path = Path(folder)
+    if path.is_dir():
+        return _read_build(lambda name: (path / name).open("rb"), version, source, build)
+    with path.open("rb") as stream:
+        return read_archive(stream, version, source, build)
+
+
 class Gitea:
-    def __init__(self, server, repo, token, http):
+    @staticmethod
+    def validate_target(server, repo):
         server = server.rstrip("/")
         require(re.fullmatch(r"https://[a-zA-Z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9._~-]+)*", server)
                 and not set(server.split("/")) & {".", ".."} and urlsplit(server).port != 0, "Invalid Gitea URL")
         require(re.fullmatch(r"[\w-][\w.-]*/[\w-][\w.-]*", repo, re.ASCII), "Invalid Gitea repository")
+        return server
+
+    def __init__(self, server, repo, token, http):
+        server = self.validate_target(server, repo)
         require(token and re.fullmatch(r"[\w.~-]+", token, re.ASCII), "Set GITEA_TOKEN")
         self.server, self.repo, self.http = server, repo, http
         self.api = f"{server}/api/v1/repos/{repo}"
@@ -205,7 +241,7 @@ class Gitea:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["verify", "sync", "promote"])
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version")
     parser.add_argument("--sha256")
     parser.add_argument("--folder")
     parser.add_argument("--source")
@@ -219,13 +255,17 @@ def main():
             parser.error("Set GITEA_URL and GITEA_REPO")
         gitea = Gitea(args.server, args.repo, os.getenv("GITEA_TOKEN"), Http(args.ca))
     if args.action == "promote":
-        if not args.sha256:
-            parser.error("Promotion requires --sha256")
+        if not args.version or not args.sha256:
+            parser.error("Promotion requires --version and --sha256")
         manifest = gitea.promote(args.version, args.sha256)
     else:
-        if not (args.folder and args.source and args.build):
-            parser.error("Supply --folder, --source and --build from the approved run")
+        if not args.folder:
+            parser.error("Supply --folder with the Actions ZIP or directory")
+        if args.action == "sync" and not (args.version and args.source and args.build):
+            parser.error("Supply --version, --source and --build from the approved run")
         manifest, data = local_build(args.folder, args.version, args.source, args.build)
+        if args.sha256 is not None:
+            require(manifest["sha256"] == args.sha256.lower(), "Installer SHA-256 differs from the approved package")
         if args.action == "sync":
             gitea.sync(manifest, data)
     print(args.action, json.dumps(manifest))

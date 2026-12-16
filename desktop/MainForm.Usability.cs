@@ -136,8 +136,11 @@ internal sealed partial class MainForm
                 var grid = (DataGridView)station.Controls.Find("StationDevices", true).Single();
                 stationSource.SelectedItem = "COM";
                 stationMode.SelectedIndex = 1;
+                var autoOpen = (CheckBox)station.Controls.Find("AutoOpenMes", true).Single();
+                if (!autoOpen.Visible || !autoOpen.Checked)
+                    throw new InvalidOperationException("Missing MES auto-open preference");
                 stationSource.SelectedItem = "Network";
-                if (stationMode.SelectedIndex != 0 || !grid.Columns.Contains("peer")) throw new InvalidOperationException("Network options missing");
+                if (stationMode.SelectedIndex != 0 || autoOpen.Visible || !grid.Columns.Contains("peer")) throw new InvalidOperationException("Network options missing");
                 stationSource.SelectedItem = "COM";
                 if (grid.Rows[0].Cells["role"].Value?.ToString() != "下掃" || grid.Rows[1].Cells["role"].Value?.ToString() != "上掃")
                     throw new InvalidOperationException("COM roles changed when switching source");
@@ -148,6 +151,10 @@ internal sealed partial class MainForm
                     using var picture = new Bitmap(station.Width, station.Height);
                     station.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size));
                     picture.Save(Path.Combine(folder, "station.png"));
+                    stationMode.SelectedIndex = 1;
+                    station.PerformLayout();
+                    station.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size));
+                    picture.Save(Path.Combine(folder, "station-mes.png"));
                     foreach (string source in new[] { "Network", "USB" })
                     {
                         stationSource.SelectedItem = source;

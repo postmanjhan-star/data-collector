@@ -35,6 +35,7 @@ internal sealed class SmtStationServer
     }
     private readonly Dictionary<string, Input> _ports;
     private readonly bool _production;
+    private readonly bool _operatorStart;
     private int _occupied;
     private volatile int _port;
 
@@ -72,6 +73,7 @@ internal sealed class SmtStationServer
             throw new ArgumentException("正式 USB 過站需要指定實體條碼掃描器。");
         _page = ValidatePage(usb.Url);
         _production = true;
+        _operatorStart = true;
         _store = store;
         _ports = new() { [usb.Id] = new Input("USB " + usb.Id, usb.Role, usb.Endpoint, true) };
     }
@@ -82,6 +84,7 @@ internal sealed class SmtStationServer
     {
         _page = ValidatePage(inputs.Url);
         _production = inputs.Production;
+        _operatorStart = inputs.Production;
         _store = store;
         _ports = new(StringComparer.Ordinal);
         foreach (var p in inputs.Config.ScannerProfiles)
@@ -189,7 +192,7 @@ internal sealed class SmtStationServer
         }
         long cursor = _store?.StationCursor() ?? 0;
         if (_store == null) _manual = Channel.CreateBounded<string>(8);
-        await Send(new { type = "ready", mode = _production ? "mes" : "preview" });
+        await Send(new { type = "ready", mode = _production ? "mes" : "preview", operatorStart = _operatorStart });
         var closed = ws.ReceiveAsync(new ArraySegment<byte>(new byte[8]), token);
         int tick = 0;
         try

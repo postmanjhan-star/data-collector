@@ -24,13 +24,13 @@ async function stub() {
   let browser;
   try{
     browser=await chromium.launch({headless:true, ...(process.env.TEST_CHROME ? {executablePath:process.env.TEST_CHROME}:{})});
-    const errors=[];
+    const errors=[], dialogs=[];
     async function open(fake){
       const page=await browser.newPage({serviceWorkers:'block'});
       page.setDefaultTimeout(5500);
       page.on('pageerror',e=>{errors.push(e.message); console.log(e.message)});
       page.on('console',m=>{if(m.type()==='error') console.log(m.text().slice(0,200))});
-      page.on('dialog',d=>d.accept());
+      page.on('dialog',d=>{dialogs.push(d.message());return d.accept()});
       await page.route('**/*',r=>r.request().url().split('?')[0]===address?r.fulfill({body:html,contentType:'text/html'}):r.fulfill({status:200,body:'',contentType:r.request().resourceType()==='stylesheet'?'text/css':'application/javascript'}));
       await page.addInitScript(stub);
       await page.goto(fake ? address+'#collector=smt.'+'A'.repeat(48) : address);
@@ -42,7 +42,7 @@ async function stub() {
     await unpaired.close();
     const preview=await open(true);
     await preview.evaluate(()=>{
-      mock.emit({type:'ready',mode:'preview'});
+      mock.emit({type:'ready',mode:'preview',operatorStart:true});
       mock.emit({type:'scan',code:'PREVIEW',time:new Date().toISOString()});
     });
     assert.match(await preview.textContent('#scanDisplay'),/PREVIEW/);
@@ -50,6 +50,76 @@ async function stub() {
     assert.equal(await preview.isDisabled('#operator'),true);
     assert.equal(await preview.evaluate(()=>calls.length),0);
     await preview.close();
+    const live=await open(true);
+    async function connectLive(port) {
+      await live.evaluate(port=>{
+        mock.emit({type:'ready',mode:'mes',operatorStart:true});
+        mock.emit({type:'status',any_connected:true,enabled:true,ports:[{port,connected:true,direction:'一般'}]});
+        window.scanLive=code=>mock.emit({type:'scan',code,port,time:new Date().toISOString()});
+      },port);
+      await live.waitForFunction(()=>document.querySelector('#station').options.length===2);
+    }
+    await live.evaluate(()=>localStorage.setItem('smt_station_collector_lock',JSON.stringify({line:'L3',station:'st02'})));
+    await connectLive('COM4');
+    assert.equal(await live.inputValue('#station'),'');
+    assert.equal(await live.isDisabled('#operator'),true);
+    await live.selectOption('#line','L2');
+    await live.selectOption('#station','st02');
+    await live.evaluate(()=>scanLive('PRE-ARM'));
+    assert.equal(await live.inputValue('#operator'),'');
+    assert.equal(await live.evaluate(()=>document.activeElement.id),'operator');
+    await live.keyboard.press('Enter');
+    assert.equal(await live.isHidden('#startStation'),true);
+    await live.keyboard.type('991');await live.keyboard.press('Enter');
+    assert.equal(await live.textContent('#modeText'),'正式過站中');
+    assert.equal(await live.isDisabled('#station'),true);
+    assert.equal(await live.evaluate(()=>calls.length),0);
+    await live.evaluate(()=>scanLive('PCB-1'));
+    assert.deepEqual(await live.evaluate(()=>calls[0].body),
+      {station:'st02',barcode:'PCB-1',for_line:'L2',operator_id:'991',source:'SCAN_GUN'});
+    await live.evaluate(()=>pending.shift().resolve({status:'success'}));
+    await live.click('#startStation');
+    assert.equal(await live.inputValue('#operator'),'');
+    await live.goto(address+'#collector=smt.'+'B'.repeat(48));
+    await live.reload();
+    await connectLive('USB scanner-1');
+    assert.equal(await live.inputValue('#line'),'L2');
+    assert.equal(await live.inputValue('#station'),'st02');
+    assert.equal(await live.inputValue('#operator'),'');
+    assert.equal(await live.evaluate(()=>document.activeElement.id),'operator');
+    await live.keyboard.type('PCB-USB');await live.keyboard.press('Enter');
+    await live.evaluate(()=>scanLive('PCB-USB'));
+    await live.waitForTimeout(700);
+    assert.equal(await live.inputValue('#operator'),'');
+    assert.equal(await live.isHidden('#startStation'),true);
+    await live.keyboard.type('992');await live.keyboard.press('Enter');
+    await live.waitForFunction(()=>document.querySelector('#modeText').textContent==='正式過站中');
+    assert.equal(await live.evaluate(()=>calls.length),0);
+    await live.evaluate(()=>scanLive('PCB-2'));
+    assert.equal(await live.evaluate(()=>calls[0].body.operator_id),'992');
+    await live.evaluate(()=>pending.shift().reject(Error('timeout')));
+    await live.waitForFunction(()=>document.querySelector('#stationWarning').textContent.includes('PCB-2'));
+    await live.evaluate(()=>scanLive('DO-NOT-PASS'));
+    assert.equal(await live.evaluate(()=>calls.length),1);
+    assert.equal(await live.inputValue('#operator'),'');
+    await live.keyboard.type('993');await live.keyboard.press('Enter');
+    await live.evaluate(()=>mock.emit({type:'status',enabled:true,any_connected:false,ports:[]}));
+    await live.evaluate(()=>mock.emit({type:'status',enabled:true,any_connected:true,ports:[{port:'USB scanner-1',connected:true}]}));
+    await live.waitForTimeout(700);
+    assert.equal(await live.inputValue('#operator'),'');
+    assert.equal(await live.isHidden('#startStation'),true);
+    await live.evaluate(()=>localStorage.setItem('smt_mes_station:'+location.pathname,
+      JSON.stringify({line:'L2',station:'removed'})));
+    await live.goto(address+'#collector=smt.'+'C'.repeat(48));
+    await live.reload();
+    await connectLive('COM3');
+    assert.equal(await live.inputValue('#station'),'');
+    assert.equal(await live.isDisabled('#operator'),true);
+    await live.evaluate(()=>scanLive('STATION-REMOVED'));
+    assert.equal(await live.evaluate(()=>calls.length),0);
+    assert.deepEqual(dialogs,[]);
+    await live.close();
+    console.log('PASS MES first setup, saved station, fresh operator, USB Enter, pause and failure');
     const usb=await open(true);
     await usb.evaluate(()=>{
       mock.emit({type:'ready',mode:'mes'});

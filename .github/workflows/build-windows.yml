@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, codex/smt-collector-nas-integration, codex/barcode-first-ui, codex/gitea-updates, feature/dc-2.5.0-updates, feat/smt-mqtt-shadow, feature/dc-ux-001, integration/dc-2.2.0, integration/dc-2.3.0, feature/dc-2.4.0-ux-profiles]
-    paths: ['src/**', 'server/**', 'desktop/**', 'installer/**', 'build.ps1', 'tests/**', 'tools/gitea_updates.py', '.github/workflows/build-windows.yml']
+    paths: ['src/**', 'server/**', 'desktop/**', 'installer/**', 'build.ps1', 'tests/**', 'tools/gitea_updates.py', 'tools/publish_collector.py', '發布更新.cmd', '.github/workflows/build-windows.yml']
 
 jobs:
   build:

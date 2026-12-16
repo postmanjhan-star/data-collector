@@ -12,9 +12,13 @@ internal sealed record StationRow(bool Enabled, string Address, string Role, str
         (p.Transport == "serial" ? p.BaudRate : p.Port).ToString(), p.Framing, p.Transport == "tcp-listen", p.ExpectedPeerIp);
 }
 
-// Keep all three drafts, including unchecked rows. Never remember approval for MES writes.
+// Only the station setup is reusable. Each session still requires a fresh operator.
 internal sealed class StationChoices
 {
+    public string Destination { get; set; } = "preview";
+    public bool AutoOpen { get; set; } = true;
+    public bool KeepOthers { get; set; } = true;
+    internal bool ResumeMes => Destination == "mes" && AutoOpen;
     public string Source { get; set; } = "USB";
     public string Url { get; set; } = "";
     public string UsbEndpoint { get; set; } = "";
@@ -48,6 +52,17 @@ internal sealed class StationChoices
     }
 
     public void Save() => AtomicConfigFile.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(this));
+
+    internal UsbStation RestoreUsb(CollectorOptions options, IEnumerable<string> connected)
+    {
+        if (!ResumeMes || Source != "USB" || string.IsNullOrEmpty(UsbEndpoint) ||
+            !LocalScannerDiscovery.IsBarcodeScanner(UsbEndpoint) ||
+            !connected.Contains(UsbEndpoint, StringComparer.OrdinalIgnoreCase) ||
+            UsbFraming is not ("enter" or "tab") || UsbRole is not ("manual" or "top" or "bottom"))
+            throw new InvalidOperationException("原本的 USB 掃描器未連線或已變更。請在「掃描與傳送設定」重新確認。");
+        var profile = CollectorBinding.Usb(options, UsbEndpoint, UsbRole, UsbFraming);
+        return new(SmtStationServer.ValidatePage(Url).AbsoluteUri, profile.DeviceId, UsbEndpoint, UsbFraming, true, UsbRole);
+    }
 }
 
 internal sealed class StationInputs

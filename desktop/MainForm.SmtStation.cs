@@ -7,6 +7,51 @@ internal sealed partial class MainForm
 {
     private string _stationPage = "";
     private SmtStationServer? _stationServer;
+    private bool _stationActive;
+    private StationSessionDialog? _sessionWindow;
+
+    private bool ResumeStation()
+    {
+        if (!StationChoices.HasSaved) return false;
+        try
+        {
+            var original = ReadForm();
+            var saved = StationChoices.Load(original, false, true);
+            if (!saved.ResumeMes) return false;
+            using var guard = new Mutex(false, "HF811Collector-Collector", out bool first);
+            if (!first || !CanMaintainData) throw new InvalidOperationException("已有收集器運作，無法自動開啟過站。");
+            if (saved.Source == "USB")
+                RunStation(saved.RestoreUsb(original, RawKeyboardWindow.ListKeyboards()), null);
+            else
+                RunStation(null, new StationInputs(saved, true));
+        }
+        catch (Exception error) { ReportError("未啟動 MES，請檢查「掃描與傳送設定」", error); }
+        // A failed MES restart must never route the scanner to the background collector.
+        return true;
+    }
+
+    private void RunStation(UsbStation? usb, StationInputs? inputs, Action? remember = null)
+    {
+        var source = inputs?.Source.ToLowerInvariant() ?? "usb";
+        int dedup = inputs?.Config.DedupWindowMs ?? 1500;
+        using var store = (inputs?.Production ?? usb!.Production)
+            ? new ScanStore(Path.Combine(Path.GetDirectoryName(ConfigFile.PathName)!, "data",
+                $"smt-{source}.sqlite3"), dedup, "NOREAD")
+            : inputs == null ? null : ScanStore.Preview(dedup);
+        using var session = inputs != null ? new StationSessionDialog(inputs, store!) : new StationSessionDialog(usb!, store);
+        remember?.Invoke();
+        _stationActive = true;
+        _sessionWindow = session;
+        // Do not show an idle SODA dashboard behind an active MES workstation.
+        Hide();
+        try { session.ShowDialog(this); }
+        finally
+        {
+            _sessionWindow = null;
+            _stationActive = false;
+            if (!_closingForReal) RestoreWindow();
+        }
+    }
 
     private void OpenStation()
     {
@@ -33,34 +78,18 @@ internal sealed partial class MainForm
         {
             using var dialog = new SmtStationDialog(ReadForm());
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            if (dialog.Inputs is { } inputs)
+            if (dialog.Inputs != null || dialog.Usb != null)
             {
-                dialog.Remember();
-                using var store = inputs.Production
-                    ? new ScanStore(Path.Combine(Path.GetDirectoryName(ConfigFile.PathName)!, "data",
-                        "smt-" + inputs.Source.ToLowerInvariant() + ".sqlite3"), inputs.Config.DedupWindowMs, "NOREAD")
-                    : ScanStore.Preview(inputs.Config.DedupWindowMs);
-                using var session = new StationSessionDialog(inputs, store);
-                session.ShowDialog(this);
-                return;
-            }
-            if (dialog.Usb is { } usb)
-            {
-                using var store = usb.Production ? new ScanStore(Path.Combine(Path.GetDirectoryName(ConfigFile.PathName)!,
-                    "data", "smt-usb.sqlite3"), 1500, "NOREAD") : null;
-                dialog.Remember();
-                using var session = new StationSessionDialog(usb, store);
-                session.ShowDialog(this);
+                RunStation(dialog.Usb, dialog.Inputs, dialog.Remember);
                 return;
             }
             if (dialog.Result is { } draft && CommitDeviceDraft(draft))
             {
+                dialog.Remember();
                 if (dialog.Mqtt)
                 {
                     SwitchPage(3);
                     AppendLog("已套用收集器清單。請確認 MQTT 連線設定，再啟動收集。");
-                    try { dialog.Remember(); }
-                    catch (IOException) { MessageBox.Show(this, "MQTT 收集清單已套用，但未能記住本次選項。"); }
                     return;
                 }
                 AppendLog(string.IsNullOrEmpty(draft.SmtStationPage) ? "已停用 SMT 中間站。" :
@@ -79,13 +108,15 @@ internal sealed class SmtStationDialog : Form
     private string _framing = "enter";
     private readonly ComboBox _destination = Drop("StationDestination", "MES 網頁過站（Web API）", "MQTT 收集（SODA）");
     private readonly CheckBox _keepOthers = new() { Text = "保留其他類型的收集設備", Dock = DockStyle.Fill, Checked = true };
-    private readonly Label _modeTitle = new() { Text = "過站模式" };
+    private readonly CheckBox _autoOpen = new() { Name = "AutoOpenMes", AutoSize = true, Text = "下次啟動自動開啟 MES 網頁" };
+    private readonly Label _modeTitle = new() { Text = "MES 過站模式", AutoSize = true, Margin = new Padding(0, 4, 12, 0) };
     private readonly Label _addressTitle = new();
     private readonly Label _mqttInfo = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly Button _linked = new() { Text = "舊版 COM 連動…", AutoSize = true, Name = "StationLink" };
     internal bool Mqtt => _destination.SelectedIndex == 1;
     private readonly ComboBox _source = Drop("StationSource", "USB", "COM", "Network");
-    private readonly ComboBox _mode = Drop("StationMode", "測試預覽 · 不過站", "正式過站 · 需在網頁確認");
+    private const string LiveMode = "MES 正式過站 · 輸入工號後生效";
+    private readonly ComboBox _mode = Drop("StationMode", "MES 預覽 · 不過站", LiveMode);
     private readonly ComboBox _usbRole = Drop("UsbRole", "一般", "上掃", "下掃");
     private readonly TextBox _page = new() { Dock = DockStyle.Fill, PlaceholderText = "http://NAS/mes/SMT/html/smt_station_collector.html" };
     private readonly Label _hint = new() { Dock = DockStyle.Fill, ForeColor = Color.Teal };
@@ -152,7 +183,11 @@ internal sealed class SmtStationDialog : Form
         Row(new Label { Text = "1　選擇掃描器", AutoSize = true, ForeColor = Color.Teal }, 0);
         _source.Dock = DockStyle.Fill;
         Row(_source, 1);
-        Row(Pair(new Label { Text = "2　選擇用途", ForeColor = Color.Teal }, _modeTitle), 5);
+        var modeHeader = new FlowLayoutPanel { Margin = Padding.Empty, WrapContents = false };
+        modeHeader.Controls.AddRange(new Control[] { _modeTitle, _autoOpen });
+        _autoOpen.Checked = _choices.AutoOpen;
+        _keepOthers.Checked = _choices.KeepOthers;
+        Row(Pair(new Label { Text = "2　選擇用途", ForeColor = Color.Teal }, modeHeader), 5);
         var options = new Panel { Dock = DockStyle.Fill, Margin = new Padding(3) };
         _mode.Dock = DockStyle.Fill;
         options.Controls.AddRange(new Control[] { _mode, _keepOthers });
@@ -212,6 +247,10 @@ internal sealed class SmtStationDialog : Form
         _mode.SelectedIndexChanged += (_, _) => UpdateHint();
         _destination.SelectedIndexChanged += (_, _) => { _mode.SelectedIndex = 0; UpdateHint(); };
         ChangeSource();
+        if (_choices.Destination == "mqtt") _destination.SelectedIndex = 1;
+        if (_choices.Destination == "mes" && _mode.Items.Count == 2 &&
+            (!IsUsb || string.Equals(_choices.UsbEndpoint, _endpoint, StringComparison.OrdinalIgnoreCase)))
+            _mode.SelectedIndex = 1;
     }
 
     private void RefreshUsb()
@@ -250,7 +289,7 @@ internal sealed class SmtStationDialog : Form
         {
             if (_mode.Items.Count == 2) _mode.Items.RemoveAt(1);
         }
-        else if (_mode.Items.Count == 1) _mode.Items.Add("正式過站 · 需在網頁確認");
+        else if (_mode.Items.Count == 1) _mode.Items.Add(LiveMode);
         _usbPanel.Visible = IsUsb;
         _toolbar.Visible = _grid.Visible = !IsUsb;
         _import.Visible = Serial;
@@ -267,6 +306,7 @@ internal sealed class SmtStationDialog : Form
     private void UpdateHint()
     {
         _linked.Visible = Serial && !Mqtt;
+        _autoOpen.Visible = !Mqtt && _mode.SelectedIndex == 1;
         _mode.Visible = _modeTitle.Visible = _page.Visible = !Mqtt;
         _mqttInfo.Visible = _keepOthers.Visible = Mqtt;
         if (Mqtt) _keepOthers.BringToFront(); else _mode.BringToFront();
@@ -283,8 +323,8 @@ internal sealed class SmtStationDialog : Form
             return;
         }
         _hint.ForeColor = _mode.SelectedIndex == 1 ? Color.Firebrick : Color.Teal;
-        _hint.Text = _mode.SelectedIndex == 1 ? "在網頁確認開始後才會寫入 MES。請先停止其他過站程式。" :
-            "預覽只顯示條碼，不寫入 MES，也不送 MQTT。";
+        _hint.Text = _mode.SelectedIndex == 1 ? "首次選線別與站點，輸入工號按 Enter 後掃碼會寫入 MES。不傳送到 SODA。" :
+            "只在網頁查看條碼，不寫入 MES，也不傳送到 SODA。";
     }
 
     private void BuildGrid()
@@ -391,6 +431,7 @@ internal sealed class SmtStationDialog : Form
                     MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
                 Result = draft;
             }
+            _choices.Destination = "linked";
             DialogResult = DialogResult.OK;
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "無法套用主程式設定"); }
@@ -425,6 +466,9 @@ internal sealed class SmtStationDialog : Form
         {
             if (!IsUsb) ReadRows();
             _choices.UsbRole = Role(_usbRole.Text);
+            _choices.KeepOthers = _keepOthers.Checked;
+            _choices.AutoOpen = _autoOpen.Checked;
+            _choices.Destination = Mqtt ? "mqtt" : _mode.SelectedIndex == 1 ? "mes" : "preview";
             ScannerProfile? selected = null;
             if (IsUsb && _endpoint != null)
             {
@@ -457,7 +501,8 @@ internal sealed class SmtStationDialog : Form
             var inputs = IsUsb ? null : new StationInputs(_choices, production);
             if (production && MessageBox.Show(this,
                 $"啟動 {_shown} 正式過站？請確認已停止其他過站程式，且網址為可信任的內網站台。\n" +
-                _choices.Url + "\n\n在網頁確認開始後，掃碼會寫入 MES，並可能累計治具次數。",
+                _choices.Url + (_choices.AutoOpen ? "\n下次啟動將自動開啟此網頁。" : "") +
+                "\n輸入工號按 Enter 後，掃碼會寫入 MES，並可能累計治具次數。",
                 "確認正式過站", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             if (IsUsb)

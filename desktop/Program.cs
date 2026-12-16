@@ -55,7 +55,7 @@ internal static class Program
             mutex.Dispose();
             if (main.InstallAfterExit is { } release)
             {
-                try { ReleaseUpdater.Launch(release, main.ReopenAfterInstall); }
+                try { ReleaseUpdater.Launch(release, main.ReopenAfterInstall, main.ResumeBackgroundAfterInstall); }
                 catch (Exception error)
                 {
                     MessageBox.Show("未安裝更新，請重新開啟程式並重試。\n" + error.Message,
