@@ -76,7 +76,7 @@ internal sealed partial class MainForm
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             if (CollectorEnvironment.Mode(dialog.Options) != CollectorEnvironment.Mode(_edge))
             {
-                MessageBox.Show(this, "請先至「設定 → 設備與模式」套用使用模式，再設定伺服器連線。", "使用模式未套用");
+                MessageBox.Show(this, "請先至「設定 → 進階與工具 → 收集參數與模式」套用使用模式，再設定伺服器連線。", "使用模式未套用");
                 return;
             }
             var previous = _edge;

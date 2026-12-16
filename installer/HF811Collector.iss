@@ -1,7 +1,7 @@
 ; Windows 10 x64, dual install scope (current user or all users).
 ; All users requires UAC elevation. Data stays per logged-in Windows user.
 #define AppName "HF811 Collector"
-#define AppVersion "2.7.0"
+#define AppVersion "2.11.0"
 
 [Setup]
 AppId={{E28955B5-B36E-4F4B-B73D-5128A25D87C9}
@@ -41,6 +41,13 @@ Source: "..\dist\win-x64-desktop\HF811Collector.Desktop.exe"; DestDir: "{app}"; 
 ; Bundle a read-only default template beside the executable. Each logged-in user gets
 ; their own %LOCALAPPDATA%\HF811Collector\config.json on first launch.
 Source: "..\src\config.json"; DestDir: "{app}"; DestName: "config.default.json"; Flags: ignoreversion
+Source: "..\server-php\mes\smt_station_collector.html"; DestDir: "{app}\nas"; Flags: ignoreversion
+#ifdef StationPageFile
+Source: "{#StationPageFile}"; DestDir: "{app}"; DestName: "smt-station-page.txt"; Flags: ignoreversion
+#endif
+#ifdef StationIniFile
+Source: "{#StationIniFile}"; DestDir: "{app}\defaults"; DestName: "SMT_Com_Server.ini"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\HF811 Collector"; Filename: "{app}\HF811Collector.Desktop.exe"; WorkingDir: "{app}"

@@ -104,6 +104,7 @@ internal static class CollectorEnvironment
             throw new InvalidOperationException("請先在設定頁套用測試模式，再準備離線測試。");
         var draft = UnifiedDeviceModel.Clone(original);
         draft.Edge = new EdgeOptions { TestMode = true };
+        draft.SmtStationPage = "";
         draft.ScannerProfiles.Clear();
         if (dual)
         {

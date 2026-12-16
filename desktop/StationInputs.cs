@@ -1,0 +1,128 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using HF811Collector;
+
+namespace HF811Collector.Desktop;
+
+internal sealed record StationRow(bool Enabled, string Address, string Role, string Rate, string Framing,
+    bool Listen = false, string Peer = "")
+{
+    public static StationRow From(ScannerProfile p) => new(true, p.Host, p.Role,
+        (p.Transport == "serial" ? p.BaudRate : p.Port).ToString(), p.Framing, p.Transport == "tcp-listen", p.ExpectedPeerIp);
+}
+
+// Keep all three drafts, including unchecked rows. Never remember approval for MES writes.
+internal sealed class StationChoices
+{
+    public string Source { get; set; } = "USB";
+    public string Url { get; set; } = "";
+    public string UsbEndpoint { get; set; } = "";
+    public string UsbFraming { get; set; } = "enter";
+    public string UsbRole { get; set; } = "manual";
+    public List<StationRow> Com { get; set; } = new();
+    public List<StationRow> Network { get; set; } = new();
+    public int DedupMs { get; set; } = 1500;
+    private static string FileName => Path.Combine(Path.GetDirectoryName(ConfigFile.PathName)!, "smt-inputs.json");
+
+    internal static bool HasSaved => File.Exists(FileName);
+
+    public static StationChoices Load(CollectorOptions options, bool usb, bool useSaved)
+    {
+        string template = Path.Combine(AppContext.BaseDirectory, "smt-station-page.txt");
+        string old = Path.Combine(Path.GetDirectoryName(ConfigFile.PathName)!, "smt-usb-page.txt");
+        if (useSaved && File.Exists(FileName))
+            return JsonSerializer.Deserialize<StationChoices>(File.ReadAllBytes(FileName)) ??
+                throw new InvalidDataException("無法讀取過站設定。");
+        var profiles = UnifiedDeviceModel.Read(options);
+        var result = new StationChoices
+        {
+            Url = useSaved && File.Exists(old) ? File.ReadAllText(old).Trim() :
+                !string.IsNullOrEmpty(options.SmtStationPage) ? options.SmtStationPage :
+                File.Exists(template) ? File.ReadAllText(template).Trim() : "",
+            Com = profiles.Where(p => p.Transport == "serial").Select(StationRow.From).ToList(),
+            Network = profiles.Where(p => p.Transport is "tcp-connect" or "tcp-listen").Select(StationRow.From).ToList()
+        };
+        result.Source = usb ? "USB" : result.Com.Count > 0 ? "COM" : result.Network.Count > 0 ? "Network" : "USB";
+        return result;
+    }
+
+    public void Save() => AtomicConfigFile.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(this));
+}
+
+internal sealed class StationInputs
+{
+    public string Url { get; }
+    public bool Production { get; }
+    public Settings Config { get; }
+    public string Source { get; }
+
+    public StationInputs(StationChoices choices, bool production, bool forMqtt = false)
+    {
+        Url = forMqtt ? "" : SmtStationServer.ValidatePage(choices.Url).AbsoluteUri;
+        Production = production;
+        Source = choices.Source;
+        var serial = Source == "COM";
+        var rows = Source switch
+        {
+            "COM" => choices.Com, "Network" => choices.Network,
+            _ => throw new ArgumentException("請選擇 COM 或 Network。")
+        };
+        Config = new Settings { DedupWindowMs = serial ? choices.DedupMs : 1500,
+            Edge = new EdgeOptions { TestMode = !production, PrimaryTcpEnabled = false, MqttEnabled = false } };
+        var selected = rows.Where(r => r.Enabled).ToList();
+        if (selected.Count is < 1 or > 16) throw new ArgumentException("請勾選 1 至 16 台掃描器。單台即可使用。");
+        foreach (var row in selected)
+        {
+            string host = row.Address.Trim();
+            if (!int.TryParse(row.Rate, out var number) || (serial ? number is < 300 or > 3000000 : number is < 1 or > 65535))
+                throw new ArgumentException(serial ? "請填入有效的鮑率。" : "TCP 連接埠需介於 1 至 65535。");
+            var p = new ScannerProfile { Host = host, Role = row.Role, Framing = row.Framing };
+            if (serial)
+            {
+                if (!Regex.IsMatch(host, @"^COM[1-9][0-9]{0,3}$", RegexOptions.IgnoreCase))
+                    throw new ArgumentException("請填入 COM 埠名稱，例如 COM5。");
+                p.Host = host.ToUpperInvariant();
+                p.Transport = "serial";
+                p.DeviceId = "SMT-" + p.Host;
+                p.BaudRate = number;
+            }
+            else
+            {
+                if (!IPAddress.TryParse(host, out var address) || (!row.Listen && (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))))
+                    throw new ArgumentException(row.Listen ? "請填入本機監聽 IP。" : "請填入掃描器 IP。");
+                p.Host = address.ToString();
+                p.DeviceId = "SMT-TCP-" + (Config.ScannerProfiles.Count + 1);
+                p.Port = number;
+                if (row.Listen)
+                {
+                    if (!IPAddress.TryParse(row.Peer.Trim(), out var peer) || peer.AddressFamily != address.AddressFamily ||
+                        peer.Equals(IPAddress.Any) || peer.Equals(IPAddress.IPv6Any))
+                        throw new ArgumentException("監聽時請填入允許連線的掃描器 IP，並確認與本機 IP 版本相同。");
+                    if (number == SmtStationServer.Port) throw new ArgumentException("3010 已保留給本機過站網頁。");
+                    p.Transport = "tcp-listen";
+                    p.ExpectedPeerIp = peer.ToString();
+                }
+            }
+            Config.ScannerProfiles.Add(p);
+        }
+        try { ScannerProfile.ValidateAll(Config.ScannerProfiles, Config.ApiPort); }
+        catch (ArgumentException error)
+        {
+            throw new ArgumentException("請檢查是否重複使用 COM 埠、網路位址或監聽埠，以及方向和結尾設定。", error);
+        }
+    }
+
+    public async Task RunAsync(SmtStationServer server, ScanStore store, CancellationToken token, int port = SmtStationServer.Port)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var page = server.RunAsync(linked.Token, port);
+        var inputs = ScannerProfilesRunner.RunAsync(Config, store, linked.Token);
+        try { await Task.WhenAny(page, inputs); }
+        finally
+        {
+            linked.Cancel();
+            await Task.WhenAll(page, inputs);
+        }
+    }
+}

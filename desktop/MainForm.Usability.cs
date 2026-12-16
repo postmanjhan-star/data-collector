@@ -111,10 +111,71 @@ internal sealed partial class MainForm
             form.PerformLayout();
             Application.DoEvents();
             var menu = form._settingsMenuButton.ContextMenuStrip;
-            if (menu is null || menu.Items.Find("UpdateCenterAction", false).Length != 1)
+            if (menu is null || menu.Items.Find("UpdateCenterAction", true).Length != 1)
                 throw new InvalidOperationException("Update center missing from settings menu");
-            if (menu.Items.Find("ImportSmtIniAction", false).Length != 1)
+            if (menu.Items.Find("ImportSmtIniAction", true).Length != 1)
                 throw new InvalidOperationException("SMT INI import missing from settings menu");
+            if (menu.Items.Count != 2 || menu.Items.Find("SmtStationSettings", false).Length != 1 ||
+                menu.Items[0].Text != "掃描與傳送設定")
+                throw new InvalidOperationException("Expected a single station entry in the compact settings menu");
+            using (var station = new SmtStationDialog(new CollectorOptions {
+                ScannerProfiles = new() {
+                    new() { DeviceId = "S3", Transport = "serial", Role = "bottom", Host = "COM3" },
+                    new() { DeviceId = "S4", Transport = "serial", Role = "top", Host = "COM4" }
+                }
+            }, useSaved: false))
+            {
+                station.ShowInTaskbar = false;
+                station.Show();
+                var stationSource = (ComboBox)station.Controls.Find("StationSource", true).Single();
+                var stationMode = (ComboBox)station.Controls.Find("StationMode", true).Single();
+                if (stationSource.Items.Count != 3) throw new InvalidOperationException("Expected USB, COM and Network");
+                stationSource.SelectedIndex = 0;
+                if (stationMode.SelectedIndex != 0 || !stationMode.Text.Contains("不過站"))
+                    throw new InvalidOperationException("USB must open in preview");
+                var grid = (DataGridView)station.Controls.Find("StationDevices", true).Single();
+                stationSource.SelectedItem = "COM";
+                stationMode.SelectedIndex = 1;
+                stationSource.SelectedItem = "Network";
+                if (stationMode.SelectedIndex != 0 || !grid.Columns.Contains("peer")) throw new InvalidOperationException("Network options missing");
+                stationSource.SelectedItem = "COM";
+                if (grid.Rows[0].Cells["role"].Value?.ToString() != "下掃" || grid.Rows[1].Cells["role"].Value?.ToString() != "上掃")
+                    throw new InvalidOperationException("COM roles changed when switching source");
+                station.PerformLayout();
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                    using var picture = new Bitmap(station.Width, station.Height);
+                    station.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size));
+                    picture.Save(Path.Combine(folder, "station.png"));
+                    foreach (string source in new[] { "Network", "USB" })
+                    {
+                        stationSource.SelectedItem = source;
+                        station.PerformLayout();
+                        using var view = new Bitmap(station.Width, station.Height);
+                        station.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
+                        view.Save(Path.Combine(folder, "station-" + source + ".png"));
+                    }
+                }
+                stationSource.SelectedIndex = 0;
+                var dest = (ComboBox)station.Controls.Find("StationDestination", true).Single();
+                dest.SelectedIndex = 1;
+                station.PerformLayout();
+                var keepOthers = stationMode.Parent!.Controls.OfType<CheckBox>().Single();
+                if (!keepOthers.Visible || keepOthers.Height < keepOthers.Font.Height ||
+                    stationMode.Visible || !station.Mqtt || stationSource.Text != "USB")
+                    throw new InvalidOperationException("MQTT destination must preserve scanner and hide Web API controls");
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } path)
+                {
+                    using var view = new Bitmap(station.Width, station.Height);
+                    station.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
+                    view.Save(Path.Combine(path, "station-MQTT.png"));
+                }
+                dest.SelectedIndex = 0;
+                if (stationMode.SelectedIndex != 0 || !stationMode.Visible)
+                    throw new InvalidOperationException("Returning to Web API must use preview mode");
+                station.Hide();
+            }
             form.SwitchPage(1);
             var save = form.Controls.Find("SaveDevicesAction", true).Single();
             if (save.Parent is not TableLayoutPanel devices || devices.GetRow(save) != 0)

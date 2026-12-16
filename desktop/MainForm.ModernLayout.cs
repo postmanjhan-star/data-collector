@@ -55,6 +55,9 @@ internal sealed partial class MainForm
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
         var title = MLabel("Data Collector", 15, true, InkModern);
+        // WinForms can start at 144 DPI with unscaled absolute grid columns.
+        header.ColumnStyles[0].Width = Math.Max(180, TextRenderer.MeasureText(title.Text, title.Font).Width + 12);
+        header.ColumnStyles[1].Width = Math.Max(110, TextRenderer.MeasureText("模式未設定", _environmentBadge.Font).Width + 10);
         title.Name = "AppHeading";
         header.Controls.Add(title, 0, 0);
         _environmentBadge.Name = "AppSubtitle";
@@ -82,15 +85,26 @@ internal sealed partial class MainForm
         _settingsMenuButton.Name = "SettingsMenuAction";
         _settingsMenuButton.Margin = new Padding(0, 6, 0, 6);
         var menu = new ContextMenuStrip();
-        menu.Items.Add("設備與模式", null, (_, _) => SwitchPage(1));
-        menu.Items.Add("伺服器同步", null, (_, _) => SwitchPage(3));
-        menu.Items.Add("運作日誌", null, (_, _) => SwitchPage(2));
-        menu.Items.Add("設備狀態與統計", null, (_, _) => ShowDeviceMonitor());
-        var smtImport = menu.Items.Add("匯入舊 SMT 設備設定", null, (_, _) => ImportSmtIni());
-        smtImport.Name = "ImportSmtIniAction";
-        menu.Items.Add(new ToolStripSeparator());
-        var updates = menu.Items.Add("軟體更新", null, (_, _) => ShowUpdateCenter());
-        updates.Name = "UpdateCenterAction";
+        var station = menu.Items.Add("掃描與傳送設定", null, (_, _) =>
+        {
+            if (_stationServer?.IsReady == true) OpenStation();
+            else ConfigureStation();
+        });
+        station.Name = "SmtStationSettings";
+        menu.Opening += (_, _) =>
+        {
+            station.Text = _stationServer?.IsReady == true ? "開啟 SMT 過站網頁" : "掃描與傳送設定";
+            station.Enabled = !_stopping;
+        };
+        var tools = new ToolStripMenuItem("進階與工具");
+        menu.Items.Add(tools);
+        tools.DropDownItems.Add("收集參數與模式", null, (_, _) => SwitchPage(1));
+        tools.DropDownItems.Add("MQTT 連線與舊版同步", null, (_, _) => SwitchPage(3));
+        tools.DropDownItems.Add(new ToolStripSeparator());
+        tools.DropDownItems.Add("運作日誌", null, (_, _) => SwitchPage(2));
+        tools.DropDownItems.Add("設備狀態與統計", null, (_, _) => ShowDeviceMonitor());
+        tools.DropDownItems.Add("將 SMT INI 另存為測試設定", null, (_, _) => ImportSmtIni()).Name = "ImportSmtIniAction";
+        tools.DropDownItems.Add("軟體更新", null, (_, _) => ShowUpdateCenter()).Name = "UpdateCenterAction";
         _settingsMenuButton.ContextMenuStrip = menu;
         _settingsMenuButton.Click += (_, _) => menu.Show(_settingsMenuButton, new Point(0, _settingsMenuButton.Height));
         header.Controls.Add(_settingsMenuButton, 4, 0);
@@ -107,7 +121,7 @@ internal sealed partial class MainForm
         _syncPage = BuildSyncPage();
         _pageHost.Controls.AddRange(new Control[] { _overviewPage, _settingsPage, _logsPage, _syncPage });
         _shell.Controls.Add(_pageHost, 0, 2);
-        var footer = MLabel("原始掃描紀錄不代表完成過站；關閉視窗後仍在背景收集。", 8.5f, false, MutedModern);
+        var footer = MLabel("網頁過站請選「設定 → 掃描與傳送設定」。主畫面顯示收集紀錄，過站結果請看 MES。", 8.5f, false, MutedModern);
         _shell.Controls.Add(footer, 0, 3);
         SwitchPage(0);
         ResumeLayout(true);
@@ -135,7 +149,7 @@ internal sealed partial class MainForm
         _mode.SelectedIndexChanged += (_, _) => RefreshDiscoveryAvailability();
         page.Controls.Add(compat);
         _edgeDevicesButton.Name = "EdgeDevicesAction";
-        _edgeDevicesButton.Text = "管理全部掃描設備";
+        _edgeDevicesButton.Text = "編輯收集器清單";
         _edgeDevicesButton.Click += (_, _) => ShowUnifiedDevices();
         AddModernField(leftGrid, "USB / TCP / COM", _edgeDevicesButton);
         _setupWizardButton.Click += (_, _) => ShowSetupWizard();
@@ -176,7 +190,7 @@ internal sealed partial class MainForm
         _maintenanceButton.Width = 180;
         _maintenanceButton.Click += (_, _) => ShowDataMaintenance();
         content.Controls.Add(_maintenanceButton, 1, 0);
-        var note = MLabel("掃描設備在此頁設定；SODA 註冊及 MQTT 連線請至「伺服器同步」。", 9, false, MutedModern);
+        var note = MLabel("新增掃描器或使用 MES 網頁，請在「設定 → 掃描與傳送設定」選擇用途。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
         content.Controls.Add(note, 0, 3);
         var environment = BuildEnvironmentSettings();

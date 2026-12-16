@@ -1,12 +1,93 @@
 # SMT collector migration and independent NAS receipts
 
+## 2.11.0 掃描與傳送設定
+
+結束舊版程式與過站視窗再安裝。停止背景收集與模擬後，選 **設定 → 掃描與傳送設定**。
+
+1. **選擇掃描器**。選 USB、COM 或 Network，設定方向。已顯示 2D BarCode Scanner 就能直接往下選用途。更換掃描器時按「重新偵測」。若同時插著多支支援的掃描器，按「掃碼確認 USB」再用要綁定的那支掃描測試條碼。保持視窗在前景，60 秒內掃完，尾碼須為 Enter 或 Tab。配對時不保留條碼或上傳。
+2. **選擇用途**。使用 NAS 網頁請選「MES 網頁過站（Web API）」。要將原始掃碼傳到 SODA 則選「MQTT 收集（SODA）」。
+
+| 用途 | 操作 | 資料送到哪裡 |
+| --- | --- | --- |
+| MES 網頁過站（Web API） | 選測試預覽，按「啟動並開啟網頁」。需要實際過站時選正式模式，再於網頁確認站點與工號。 | 本機透過 WebSocket 連到瀏覽器。只有網頁確認開始後才會呼叫 smt_station_pass.php。 |
+| MQTT 收集（SODA） | 核對「保留其他類型的收集設備」和套用清單，再按「套用並設定 MQTT」。已註冊的電腦核對環境後即可啟動 MQTT。新電腦先完成 SODA 設備註冊或手動設定 MQTT。 | 收集器傳送原始掃碼。收到 MQTT 回執不代表 MES 已過站。 |
+
+選 MQTT 時，同類型的收集清單由本次選取的設備取代。預設保留其他類型，取消勾選則只保留本次清單。確認前會列出即將停用的設備。套用會停用舊版背景 HTTP 同步與 COM 網頁連動，不會自動開始傳送。切換測試或正式環境請至「設定 → 進階與工具 → 收集參數與模式」。只有註冊新電腦或切換需要新憑證的環境才需要重新註冊。
+
+### 設備與方向
+
+| 來源 | 設定方式 |
+| --- | --- |
+| COM | 只勾選要用的埠。可輸入埠名、鮑率、結尾，也能從舊 INI 載入再修改。預設 8N1。 |
+| USB | 接一支支援的 2D BarCode Scanner，確認名稱並選擇方向。 |
+| Network | TCP 主動連線時，填掃描器 IP 和連接埠。監聽時，填本機 IP、監聽埠及允許連入的掃描器 IP。僅在受控網路內使用。 |
+
+每一台都可選「一般」、「上掃」或「下掃」。方向只標示掃描器的實體位置，不會決定 PCB 面別。沒有上下之分時直接選「一般」。同一來源可以有多個 COM 埠或多台 TCP 掃描器，最多勾選 16 台。只要其中一台已連線即可運作。USB 使用一支已辨識的掃描器。
+
+| 現場配置 | COM3 | COM4 |
+| --- | --- | --- |
+| 一支掃描器 | 啟用，選一般 | 不勾選 |
+| 只有一支上掃 | 不勾選 | 啟用，選上掃 |
+| 反向安裝 | 啟用，選下掃 | 啟用，選上掃 |
+| 同方向 | 啟用，選一般 | 啟用，選一般 |
+
+請依設備實際設定選 LF、CR、CRLF 或 IDLE。先用測試預覽掃一筆，確認網頁顯示的埠、方向及條碼都正確。關閉測試頁和測試視窗，再進入相同選單選「正式過站」。在網頁選擇實際線別與站點、鎖定、輸入工號，確認「開始正式過站」後才會寫入 MES。
+
+使用獨立模式時不變更主程式 MQTT 或同步設定。測試條碼不保留。正式原始掃碼紀錄存放在 %LOCALAPPDATA%\HF811Collector\data 下的 smt-com.sqlite3、smt-network.sqlite3 或 smt-usb.sqlite3。原始掃碼不代表過站成功。遇到錯誤請先核對 MES 避免重複過站。COM 畫面的「舊版 COM 連動…」用於維護舊版由主程式一起收集的模式，日常獨立啟動無須使用。
+
+已部署 2.9.0 或 2.10.0 過站頁的站點可繼續使用。2.11.0 網頁只更新入口提示，無須更改 PHP 或 MariaDB。
+
+## USB 詳細操作
+
+### USB 掃描器
+
+1. 在 NAS 備份原本的 `smt_station_collector.html`，再把安裝目錄 `nas` 下的同名檔放到原位置。新版會在開始過站後移開按鈕焦點，避免掃描器的 Enter 觸發暫停。保留其他 HTML、PHP、資料表和共用資源。
+2. 關閉舊測試視窗和過站分頁，停止主程式收集與模擬。選 **設定 → 掃描與傳送設定**。只接一支支援的 2D BarCode Scanner（VID 27DD、PID 0104）。視窗會顯示 **USB · 2D BarCode Scanner（scanner-1）**。可按「重新偵測」或「掃碼確認 USB」。找不到設備時只提供手動預覽。
+3. 確認網址指向 NAS 的 `/mes/SMT/html/smt_station_collector.html`，限可信任的內網使用 HTTP。每次預設 **測試預覽**。按 **啟動並開啟網頁**，掃描一筆，應顯示「僅預覽 · 未送出」。關閉預覽分頁和 USB 視窗。
+4. 重新選 **設定 → 掃描與傳送設定**，選 **正式過站**，按 **啟動並開啟網頁**，確認網址。保留 USB 視窗，在開啟的網頁選擇實際線別和站點、鎖定並填工號，按 **開始正式過站** 並確認。看到 **正式過站中** 再掃描。以 MES 回覆為準，正式紀錄可能累計治具次數。
+5. 離站時先在網頁暫停，確認沒有待送資料再關閉 USB 視窗。若結果不明，先查 MES 再決定是否重掃。
+
+USB 工作階段會記住網址和方向，啟動時會重新核對完整設備路徑。主程式的模式、COM、MQTT 和設備綁定都保留。主畫面的「啟動收集」用於一般收集流程。USB 正式模式在分頁連線期間將原始掃碼存到 `%LOCALAPPDATA%\HF811Collector\data\smt-usb.sqlite3`。這些紀錄可能包含確認過站前的掃碼，不代表過站成功，不透過背景同步發送。USB 預覽不儲存條碼。舊的 `--smt-usb-preview scanner-1` 啟動參數仍只允許測試。
+
+### COM station
+
+Deploy [smt_station_collector.html](../server-php/mes/smt_station_collector.html)
+next to the existing MES smt_station_com.html. It uses the MES site's existing
+assets/smt_core.js, shared JavaScript and PHP APIs. Keep the old HTML for rollback.
+The Windows installer includes a copy under nas. No schema migration is needed.
+
+Stop the old COM service. Use **設定 → 掃描與傳送設定 → COM → 舊版 COM 連動…** to choose the new page URL
+and load SMT_Com_Server.ini into the active device draft or use existing COM
+profiles. Applying the linked settings replaces the COM list and deduplication window.
+This dialog shares the desktop environment setting. Test mode isolates SQLite
+and allows preview only. Use the original environment transition flow first
+when switching an enrolled device between environments.
+
+Start collection and use **設定 → 開啟 SMT 過站網頁** on the same PC. The desktop
+generates a fresh pairing value for each run. Only one tab with that value and
+the configured page origin may subscribe to the loopback WebSocket on port 3010.
+Use the desktop menu again after refreshing or restarting. A trusted HTTPS site
+is preferable. HTTP exposes page content and MES requests to network tampering.
+
+In production the operator must select and lock a station, enter an operator
+ID and explicitly start passing panels. Only the page calls smt_station_pass.php.
+It sends one request at a time and pauses on disconnect, tab hiding, timeout
+or rejection. Verify outstanding work in MES before rescanning. The browser
+queue is transient. Old SQLite rows are never replayed as passes. Do not run
+another pass sender for the same scanner. The CCD and AOI services are unchanged.
+
+Run desktop --selftest for connection and mode tests. With Playwright and
+Chromium available, run `node tests/smt-station.cjs` for offline browser tests.
+
+## Collector 2.7 and MQTT ingestion
+
 This increment joins hardware acquisition and durable raw-event delivery. It does not
 reimplement the legacy MES head-station/pass rules, generate BoardPass events, pair
 upper/lower scans into boards, or claim a production deployment has been completed.
 
 ## Import the legacy INI
 
-Use the desktop **設定 → 匯入舊 SMT 設備設定** entry to inspect the source and save a
+Use **設定 → 進階與工具 → 將 SMT INI 另存為測試設定** to inspect the source and save a
 separate test JSON. The running configuration, credentials and installation UUID
 are unchanged. The same operation is available from the installed CLI:
 

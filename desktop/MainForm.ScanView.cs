@@ -86,7 +86,8 @@ internal sealed partial class MainForm
         tools.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
-        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,
+            Math.Max(150, TextRenderer.MeasureText(_quickTest.Text, _quickTest.Font).Width + 20)));
         tools.Controls.Add(MLabel("測試模式 · 使用獨立測試資料", 9.5f, true, Warning), 0, 0);
         PrepareAction(_simulate, "模擬掃描", Color.White, InkModern);
         _simulate.Margin = new Padding(4);

@@ -262,6 +262,7 @@ internal sealed partial class MainForm : Form
     {
         ResetScanFeed();
         _edge = cfg.Edge;
+        _stationPage = cfg.SmtStationPage;
         _scannerProfiles = cfg.ScannerProfiles.ToList();
         RefreshScannerProfiles();
         _mode.SelectedItem = cfg.Mode;
@@ -286,6 +287,7 @@ internal sealed partial class MainForm : Form
     {
         ScannerProfiles = _scannerProfiles.ToList(),
         Edge = _edge,
+        SmtStationPage = _stationPage,
         Mode = _mode.SelectedItem?.ToString() ?? "connect",
         Host = _host.Text.Trim(),
         Port = (int)_port.Value,
@@ -339,7 +341,8 @@ internal sealed partial class MainForm : Form
 
         try
         {
-            var cfg = ConfigFile.Load().ToCore();
+            var saved = ConfigFile.Load();
+            var cfg = saved.ToCore();
             if (cfg.UsesEdge) EdgeRuntime.Prepare(cfg);
             _collectorMutex = new Mutex(false, "HF811Collector-Collector", out bool first);
             if (!first)
@@ -371,7 +374,9 @@ internal sealed partial class MainForm : Form
             _syncAgent = new SyncAgent(cfg, _store);
             _apiRunningPort = cfg.ApiPort;
             _collectorCts = new CancellationTokenSource();
-            var task = RunWorkersAsync(cfg, _store, _syncAgent, _collectorCts);
+            _stationServer = string.IsNullOrEmpty(saved.SmtStationPage) ? null :
+                new SmtStationServer(saved.SmtStationPage, cfg, _store);
+            var task = RunWorkersAsync(cfg, _store, _syncAgent, _collectorCts, _stationServer);
             _collectorTask = task;
             SetStatus("正在連線", Warning);
             AppendLog("Collector 已啟動，正在等待掃描器資料。");
@@ -382,6 +387,7 @@ internal sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
+            _stationServer = null;
             _rawKeyboard?.Dispose(); _rawKeyboard = null; _activeEdgeConfig = null;
             _collectorCts?.Dispose();
             _collectorCts = null;
@@ -397,15 +403,17 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    private static async Task RunWorkersAsync(Settings cfg, ScanStore store, SyncAgent sync, CancellationTokenSource cts)
+    private static async Task RunWorkersAsync(Settings cfg, ScanStore store, SyncAgent sync, CancellationTokenSource cts,
+        SmtStationServer? station)
     {
+        var stationTask = station?.RunAsync(cts.Token) ?? Task.Delay(Timeout.Infinite, cts.Token);
         Task api = LocalApi.RunAsync(store, cfg.ApiPort, cts.Token);
         Task receiver = cfg.UsesEdge ? EdgeRuntime.RunInputsAsync(cfg, store, cts.Token) : CollectorRunner.RunAsync(cfg, store, cts.Token);
         Task mqtt = MqttTransport.RunAsync(cfg, store, cts.Token);
         Task uploader = sync.RunAsync(cts.Token);
         try
         {
-            var finished = await Task.WhenAny(api, receiver, uploader, mqtt);
+            var finished = await Task.WhenAny(api, receiver, uploader, mqtt, stationTask);
             if (!cts.IsCancellationRequested)
             {
                 await finished;
@@ -415,7 +423,7 @@ internal sealed partial class MainForm : Form
         finally
         {
             cts.Cancel();
-            try { await Task.WhenAll(api, receiver, uploader, mqtt); }
+            try { await Task.WhenAll(api, receiver, uploader, mqtt, stationTask); }
             catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         }
     }
@@ -442,6 +450,7 @@ internal sealed partial class MainForm : Form
         finally
         {
             _collectorTask = null;
+            _stationServer = null;
             RefreshCounters(); // Preserve the final committed scan snapshot after workers stop.
             _activeEdgeConfig = null;
             _syncAgent?.Dispose();
@@ -581,6 +590,7 @@ internal sealed partial class MainForm : Form
     private void UpdateButtons()
     {
         bool started = _collectorCts != null;
+        _start.Text = _edge?.MqttEnabled == true ? "啟動 MQTT" : "啟動收集";
         _start.Enabled = !started && !_stopping && !_maintenanceBusy;
         _maintenanceButton.Enabled = CanMaintainData;
         _stop.Enabled = started && !_stopping;

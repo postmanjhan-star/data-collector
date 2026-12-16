@@ -12,6 +12,14 @@ internal static class Program
         try
         {
             ApplicationConfiguration.Initialize();
+            if (args is ["--smt-usb-preview", var scanner])
+            {
+                using var guard = new Mutex(false, "HF811Collector-Collector", out bool free);
+                if (!free) throw new InvalidOperationException("請先停止收集，再啟動獨立 USB 網頁測試。");
+                using var preview = new StationSessionDialog(UsbStation.Preview(ConfigFile.Load(), scanner), null, autoOpen: false);
+                Application.Run(preview);
+                return 0;
+            }
             if (smokeTest)
             {
                 string template = Path.Combine(AppContext.BaseDirectory, "config.default.json");
@@ -26,6 +34,7 @@ internal static class Program
                 ScannerPairingDialog.SelfTest();
                 HF811Collector.ScanStore.PairingAcceptanceSelfTest();
                 SetupWizardDialog.SelfTest();
+                Task.Run(SmtStationSelfTest.RunAsync).GetAwaiter().GetResult();
                 MainForm.RunLayoutSelfTest();
                 using var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 if (icon is null) throw new InvalidOperationException("Desktop icon not embedded");

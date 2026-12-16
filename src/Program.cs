@@ -209,14 +209,17 @@ public sealed partial class ScanStore : IDisposable
     long _count;
     readonly int _dedupMs;
     readonly string _noRead;
-    public ScanStore(string path, int dedupWindowMs, string noRead)
+    public static ScanStore Preview(int dedupWindowMs) => new(":memory:", dedupWindowMs, "NOREAD", true);
+
+    public ScanStore(string path, int dedupWindowMs, string noRead) : this(path, dedupWindowMs, noRead, false) { }
+
+    private ScanStore(string path, int dedupWindowMs, string noRead, bool memory)
     {
-        var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        Directory.CreateDirectory(folder);
+        if (!memory) Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = Path.GetFullPath(path),
-            Mode = SqliteOpenMode.ReadWriteCreate,
+            DataSource = memory ? path : Path.GetFullPath(path),
+            Mode = memory ? SqliteOpenMode.Memory : SqliteOpenMode.ReadWriteCreate,
             Pooling = false
         }.ToString());
         _db.Open();
