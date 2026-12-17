@@ -7,7 +7,8 @@ on:
 
 jobs:
   mes:
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 has no Chromium headless shell for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
