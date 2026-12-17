@@ -1,19 +1,23 @@
 # SMT collector migration and independent NAS receipts
 
-## 2.12.0 掃描與傳送設定
+## 2.13.0 掃描與傳送設定
 
 結束舊版程式與過站視窗再安裝。停止背景收集與模擬後，選 **設定 → 掃描與傳送設定**。
 
 1. **選擇掃描器**。選 USB、COM 或 Network，設定方向。已顯示 2D BarCode Scanner 就能直接往下選用途。更換掃描器時按「重新偵測」。若同時插著多支支援的掃描器，按「掃碼確認 USB」再用要綁定的那支掃描測試條碼。保持視窗在前景，60 秒內掃完，尾碼須為 Enter 或 Tab。配對時不保留條碼或上傳。
-2. **選擇用途**。使用 NAS 網頁請選「MES 網頁過站（Web API）」。要將原始掃碼傳到 SODA 則選「MQTT 收集（SODA）」。
+2. **傳送目的地（可複選）**。勾選「MES 網頁」與「SODA（MQTT）」可同時使用。未設定 MQTT 時，先至「設定 → 進階與工具 → MQTT 連線與舊版同步」完成 SODA 註冊或設定 MQTT。核對環境後按「同步啟動並開啟網頁」。只需一支掃描器，請保持工作視窗開啟。
 
 | 用途 | 操作 | 資料送到哪裡 |
 | --- | --- | --- |
-| MES 預覽 | 選 MES 網頁過站（Web API），選「MES 預覽 · 不過站」並啟動。 | 只在網頁顯示條碼，不送 SODA，不寫入 MES。 |
+| 兩者都勾，MES 預覽 | 先確認 SODA 是測試還是正式環境，再掃描。 | MQTT 立即傳送，網頁只預覽，不寫入 MES。 |
+| 兩者都勾，MES 正式 | 核對兩邊環境。輸入工號按 Enter，看到「正式過站中」再掃碼。 | 同一次掃碼傳給 MQTT，網頁另行呼叫過站 API。兩邊分別確認。 |
+| 只勾 MES 網頁，預覽 | 選「MES 預覽 · 不過站」並啟動。 | 只在網頁顯示條碼，不送 SODA，不寫入 MES。 |
 | MES 正式過站 | 首次選線別、站點，輸入工號按 Enter。看到「正式過站中」再掃描。 | 網頁逐筆呼叫 smt_station_pass.php，以 MES 回應為準。 |
 | MQTT 收集（SODA） | 核對「保留其他類型的收集設備」和套用清單，再按「套用並設定 MQTT」。已註冊的電腦核對環境後即可啟動 MQTT。新電腦先完成 SODA 設備註冊或手動設定 MQTT。 | 收集器傳送原始掃碼。收到 MQTT 回執不代表 MES 已過站。 |
 
-選 MQTT 時，同類型的收集清單由本次選取的設備取代。預設保留其他類型，取消勾選則只保留本次清單。確認前會列出即將停用的設備。套用會停用舊版背景 HTTP 同步與 COM 網頁連動，不會自動開始傳送。切換測試或正式環境請至「設定 → 進階與工具 → 收集參數與模式」。只有註冊新電腦或切換需要新憑證的環境才需要重新註冊。
+兩者都勾時，只開啟本次勾選的掃描器，沿用 MQTT 設定與對應環境的 SQLite 待送佇列，不啟動舊版 HTTP 同步。網頁未連線、尚未輸入工號、暫停或關閉時，MQTT 仍會保留並傳送原始掃碼。查看桌面累計確認及待確認筆數，過站結果請看 MES。MQTT 切換環境後，須重新確認雙送設定。舊設定不會自動開啟雙送。
+
+只勾 MQTT 時，同類型的收集清單由本次選取的設備取代。預設保留其他類型，取消勾選則只保留本次清單。確認前會列出即將停用的設備。套用會停用舊版背景 HTTP 同步與 COM 網頁連動，不會自動開始傳送。切換測試或正式環境請至「設定 → 進階與工具 → 收集參數與模式」。只有註冊新電腦或切換需要新憑證的環境才需要重新註冊。
 
 ### 設備與方向
 
@@ -34,21 +38,33 @@
 
 請依設備實際設定選 LF、CR、CRLF 或 IDLE。先用 MES 預覽掃一筆，確認網頁顯示的埠、方向及條碼都正確。關閉預覽頁和測試視窗，再進入相同選單選「MES 正式過站」。勾選「下次啟動自動開啟 MES 網頁」並啟動。首次在網頁選線別、站點，再用鍵盤輸入工號按 Enter，系統會鎖定站點並進入正式過站。不要用產品條碼填入工號。
 
-桌面記住來源、設備、方向、尾碼、用途和網址，瀏覽器以同一個使用者及站台儲存線別和站點。換瀏覽器、清除網站資料或原站點已失效時，請重新選擇。工號每次重填。MES 正式設定和預覽使用不同的站點記錄。原 USB 裝置不在時不會自動換用另一支。若 NAS 要求登入，請照常登入。
+桌面記住來源、設備、方向、尾碼、傳送目的地和網址，瀏覽器以同一個使用者及站台儲存線別和站點。換瀏覽器、清除網站資料或原站點已失效時，請重新選擇。MES 正式設定和預覽使用不同的站點記錄。原 USB 裝置不在時不會自動換用另一支。若 NAS 要求登入，請照常登入。
 
-換班先暫停，確認前一筆已完成，再輸入新工號。換站先暫停並選「變更站點」。斷線、切換分頁或回覆不明時先核對 MES，再重新輸入工號，不會自動補送。要取消啟動時開頁，關閉工作視窗，重新打開「掃描與傳送設定」，取消勾選並套用，或改用預覽或 MQTT。
+切回同一個仍連線的分頁時，工號與站點保持鎖定。分頁隱藏時停止送出新的過站請求，已送出的等待結果，排隊中和背景收到的條碼會列出提醒，切回後不自動補送。請先核對 MES 再決定是否重掃。換班先暫停，確認前一筆已完成，再輸入新工號。換站先暫停並選「變更站點」。重開、斷線或回覆不明後須重新輸入工號。要取消啟動時開頁，關閉工作視窗，重新打開「掃描與傳送設定」，取消勾選並套用。
 
-使用獨立模式時不變更主程式 MQTT 或同步設定。測試條碼不保留。正式原始掃碼紀錄存放在 %LOCALAPPDATA%\HF811Collector\data 下的 smt-com.sqlite3、smt-network.sqlite3 或 smt-usb.sqlite3。原始掃碼不代表過站成功。遇到錯誤請先核對 MES 避免重複過站。COM 畫面的「舊版 COM 連動…」用於維護舊版由主程式一起收集的模式，日常獨立啟動無須使用。
+只勾 MES 網頁時不變更主程式 MQTT 或同步設定。預覽條碼不保留。正式原始掃碼紀錄存放在 %LOCALAPPDATA%\HF811Collector\data 下的 smt-com.sqlite3、smt-network.sqlite3 或 smt-usb.sqlite3。原始掃碼不代表過站成功。遇到錯誤請先核對 MES 避免重複過站。COM 畫面的「舊版 COM 連動…」用於維護舊版由主程式一起收集的模式。
 
 請在維護時段備份並替換 NAS 的 `/mes/SMT/html/smt_station_collector.html`。使用安裝目錄 `nas` 下的同名檔，保留 PHP、MariaDB 和共用資源。新網頁搭配舊版 Collector 或「舊版 COM 連動」仍須手動鎖定與開始。新程式搭配舊網頁也仍是原操作。新版首次啟動不會將舊預覽設定直接升為正式。
 
-## USB 詳細操作
+### 版控與 NAS 部署範圍
+
+| Git 路徑 | 用途 |
+| --- | --- |
+| [smt_station_collector.html](../server-php/mes/smt_station_collector.html) | 這次需要更新的過站網頁。部署到 NAS 的 `/mes/SMT/html/`，再由桌面程式重新開頁。 |
+| [api](../server-php/mes/api) | 提供的 smt_station_pass.php、smt_db.php、smt_fixture_usage.php、smt_event_publish.php。屬於提供時的快照，更新前請與 NAS 現行版比對。 |
+| [html](../server-php/mes/html) | 舊過站頁 smt_station_com.html 和綁定頁 smt_bind.html，留供比對。 |
+| [config.example.php](../server-php/mes/api/config.example.php) | 新測試環境的設定範本。已部署的 NAS 請保留原 config.php。 |
+| [SMT_Com_Server.ini](../config/SMT_Com_Server.ini) 和 [smt-inputs.example.json](../config/smt-inputs.example.json) | 舊版串列埠匯入檔和單支 COM3 預覽範例。實際設備、網址和目的地請在桌面設定。 |
+
+上述快照只涵蓋已提供的檔案。站台仍需原有的共用資源（含 assets/smt_core.js）、登入、smt_get_station_names.php、smt_monitor_station.php 和既有資料表。未包含資料庫內容。新的測試站若採用範本，先啟用 PHP 的 PDO MySQL，將 config.example.php 複製成同目錄 config.php，透過 PHP 環境設定 SMT_DB_NAME、SMT_DB_USER、SMT_DB_PASS。SMT_DB_HOST 預設 127.0.0.1，SMT_DB_PORT 預設 3306，請依 Synology MariaDB 實際連接埠調整。事件推播預設關閉。請勿提交密碼、權杖、實機 config.php 或本機使用者設定。
+
+## USB 詳細操作（只勾 MES 網頁）
 
 ### USB 掃描器
 
 1. 在 NAS 備份原本的 `smt_station_collector.html`，再把安裝目錄 `nas` 下的同名檔放到原位置。新版會在開始過站後移開按鈕焦點，避免掃描器的 Enter 觸發暫停。保留其他 HTML、PHP、資料表和共用資源。
 2. 關閉舊測試視窗和過站分頁，停止主程式收集與模擬。選 **設定 → 掃描與傳送設定**。只接一支支援的 2D BarCode Scanner（VID 27DD、PID 0104）。視窗會顯示 **USB · 2D BarCode Scanner（scanner-1）**。可按「重新偵測」或「掃碼確認 USB」。找不到設備時只提供手動預覽。
-3. 確認網址指向 NAS 的 `/mes/SMT/html/smt_station_collector.html`，限可信任的內網使用 HTTP。先選 **MES 預覽**。按 **啟動並開啟網頁**，掃描一筆，應顯示「僅預覽 · 未送出」。關閉預覽分頁和 USB 視窗。
+3. 確認網址指向 NAS 的 `/mes/SMT/html/smt_station_collector.html`，限可信任的內網使用 HTTP。先選 **MES 預覽**。按 **啟動並開啟網頁**，掃描一筆，應顯示「僅預覽 · 未送 MES」。關閉預覽分頁和 USB 視窗。
 4. 重新選 **設定 → 掃描與傳送設定**，選 **MES 正式過站**，按 **啟動並開啟網頁**，確認網址。保留 USB 視窗，首次選線別和站點，輸入工號按 Enter。看到 **正式過站中** 再掃描。以 MES 回覆為準，正式紀錄可能累計治具次數。
 5. 離站時先在網頁暫停，確認沒有待送資料再關閉 USB 視窗。若結果不明，先查 MES 再決定是否重掃。
 
@@ -76,8 +92,9 @@ is preferable. HTTP exposes page content and MES requests to network tampering.
 
 In production the operator must select and lock a station, enter an operator
 ID and explicitly start passing panels. Only the page calls smt_station_pass.php.
-It sends one request at a time and pauses on disconnect, tab hiding, timeout
-or rejection. Verify outstanding work in MES before rescanning. The browser
+It sends one request at a time and pauses on disconnect, timeout or rejection.
+Hiding the tab keeps the lock but skips queued and hidden scans.
+Verify outstanding work in MES before rescanning. The browser
 queue is transient. Old SQLite rows are never replayed as passes. Do not run
 another pass sender for the same scanner. The CCD and AOI services are unchanged.
 

@@ -3,6 +3,8 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text.Json;
 using HF811Collector;
+using MQTTnet;
+using MQTTnet.Server;
 
 namespace HF811Collector.Desktop;
 
@@ -57,8 +59,9 @@ internal static class SmtStationSelfTest
             var saved = new StationChoices { Url = Page, UsbEndpoint = scanner, UsbRole = "bottom" };
             if (saved.ResumeMes) throw new Exception("Legacy settings must not start a production station");
             saved.Destination = "mes";
+            saved.MqttTestMode = false;
             var restored = UnifiedDeviceModel.Clone(saved);
-            if (!restored.ResumeMes || restored.RestoreUsb(original, new[] { scanner }).Role != "bottom")
+            if (!restored.ResumeMes || restored.MqttTestMode != false || restored.RestoreUsb(original, new[] { scanner }).Role != "bottom")
                 throw new Exception("Station startup selection did not round-trip");
             try
             {
@@ -84,6 +87,18 @@ internal static class SmtStationSelfTest
             var only = CollectorBinding.ForMqtt(current, new[] { reuse }, false);
             if (only.ScannerProfiles.Count != 0 || only.Edge!.Devices.Count != 1)
                 throw new InvalidOperationException("Single USB selection failed");
+            current.Edge.MqttEnabled = current.Edge.ManagedMqtt = true;
+            current.Edge.MqttHost = "broker.example.invalid";
+            current.Edge.MqttUsername = "test";
+            var dualUsb = usb with { Id = "LINE-A", Production = false };
+            var binding = CollectorBinding.ForStation(current, dualUsb, null, true);
+            if (binding.Edge.Devices.Single().DeviceId != dualUsb.Id || binding.ScannerProfiles.Count != 0)
+                throw new InvalidOperationException("Dual USB identity lost");
+            _ = new SmtStationServer(dualUsb, store, true);
+            bool rejected = false;
+            try { CollectorBinding.ForStation(current, dualUsb, null, false); }
+            catch (InvalidOperationException) { rejected = true; }
+            if (!rejected) throw new InvalidOperationException("Silent change in MQTT environment");
             var fresh = new StationChoices { Source = "COM", Url = "", Com = new() { new(true,"COM6","manual","9600","lf") } };
             var selected = new StationInputs(fresh, false, forMqtt: true).Config.ScannerProfiles;
             var newCom = CollectorBinding.ForMqtt(current, selected, true);
@@ -157,9 +172,26 @@ internal static class SmtStationSelfTest
         var profiles = inputs.Config.ScannerProfiles;
         if (profiles.Count != directions.Length || inputs.Config.SyncEnabled || inputs.Config.Edge.MqttEnabled)
             throw new InvalidOperationException("Station source isolation failed");
-        var server = new SmtStationServer(inputs, store);
+        var original = new CollectorOptions {
+            CollectorId = "station-test", ScannerProfiles = UnifiedDeviceModel.Clone(profiles),
+            Edge = new EdgeOptions { PrimaryTcpEnabled = false, MqttEnabled = true, ManagedMqtt = true,
+                MqttHost = "broker.example.invalid", MqttUsername = "test" }
+        };
+        original.ScannerProfiles[0].DeviceId = "existing-scanner";
+        var mqtt = CollectorBinding.ForStation(original, null, inputs, true);
+        if (profiles[0].DeviceId != "existing-scanner" || mqtt.SyncEnabled || !mqtt.Edge.IsManaged ||
+            !mqtt.Edge.TestMode || inputs.Config.Edge.MqttEnabled)
+            throw new InvalidOperationException("Dual station must reuse MQTT identity without separate readers");
+        var installation = Guid.NewGuid().ToString("D");
+        // On the network path exercise the actual publisher and scanner together.
+        // COM cases exercise the managed SODA outbox without credentials or a live broker.
+        var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var broker = remote == null ? null : CreateBroker(mqtt, received);
+        if (broker != null) await broker.StartAsync();
+        var server = new SmtStationServer(inputs, store, mqtt.Edge.TestMode);
         var token = stop.Token;
-        var worker = remote == null ? server.RunAsync(token, 0) : inputs.RunAsync(server, store, token, 0);
+        var worker = remote == null ? server.RunAsync(token, 0) :
+            StationSessionDialog.RunSessionAsync(server, inputs, mqtt, store, token, 0);
         try
         {
             while (!server.IsReady)
@@ -193,13 +225,14 @@ internal static class SmtStationSelfTest
             var hello = await Read();
             var status = await Read();
             if (hello.GetProperty("mode").GetString() != (inputs.Production ? "mes" : "preview") ||
+                hello.GetProperty("mqttEnvironment").GetString() != "test" ||
                 hello.GetProperty("operatorStart").GetBoolean() != inputs.Production ||
                 !status.GetProperty("any_connected").GetBoolean() || status.GetProperty("ports").GetArrayLength() != profiles.Count)
                 throw new InvalidOperationException("Active input count or mode incorrect");
             for (int i = 0; i < profiles.Count; i++)
             {
                 var p = profiles[i];
-                store.Save("UNEXPECTED"u8.ToArray(), p.DeviceId, "127.0.0.2:1234");
+                if (remote == null) store.Save("UNEXPECTED"u8.ToArray(), p.DeviceId, "127.0.0.2:1234");
                 if (remote == null) store.Save("GOOD"u8.ToArray(), p.DeviceId, "serial:" + p.Host);
                 else await (i == 0 ? outbound! : inbound).GetStream().WriteAsync(i == 0 ? "GOOD\n"u8.ToArray() : "GOOD\r\n"u8.ToArray(), token);
                 JsonElement scan;
@@ -207,14 +240,58 @@ internal static class SmtStationSelfTest
                 if (scan.GetProperty("direction").GetString() != directions[i] || scan.GetProperty("code").GetString() != "GOOD" ||
                     (remote == null && scan.GetProperty("port").GetString() != p.Host))
                     throw new InvalidOperationException("Wrong source or direction");
+                var id = scan.GetProperty("id").GetString();
+                if (remote != null)
+                {
+                    while (store.MqttCounts().Pending > 0) await Task.Delay(20, token);
+                    if (!received.TryDequeue(out var payload) || !payload.Contains(id!) || !payload.Contains("GOOD") ||
+                        !received.IsEmpty || store.MqttCounts().Delivered != i + 1)
+                        throw new InvalidOperationException("WebSocket and MQTT received different events");
+                }
+                else
+                {
+                    store.PrepareManagedDeliveries(mqtt, installation);
+                    var delivery = store.DueManagedDeliveries().Single(x => x.EventId == id);
+                    if (!delivery.Payload.Contains("GOOD") || store.PrepareManagedDeliveries(mqtt, installation) != 0)
+                        throw new InvalidOperationException("MES and SODA must use the same scan exactly once");
+                }
             }
             await client.CloseAsync(WebSocketCloseStatus.NormalClosure, "", token);
+            if (outbound != null)
+            {
+                await outbound.GetStream().WriteAsync("AFTER-CLOSE\n"u8.ToArray(), token);
+                while (store.MqttCounts().Delivered < profiles.Count + 1) await Task.Delay(20, token);
+                if (!received.Single().Contains("AFTER-CLOSE")) throw new InvalidOperationException("MQTT stopped with the page");
+            }
         }
         finally
         {
             stop.Cancel();
             try { await worker; } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            if (broker != null) await broker.StopAsync();
         }
+    }
+
+    private static MqttServer CreateBroker(Settings mqtt, System.Collections.Concurrent.ConcurrentQueue<string> received)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var edge = mqtt.Edge;
+        edge.MqttHost = "127.0.0.1";
+        edge.MqttPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+        edge.ManagedMqtt = edge.MqttTls = false;
+        edge.MqttUsername = "";
+        var server = new MqttFactory().CreateMqttServer(new MqttServerOptionsBuilder()
+            .WithDefaultEndpoint().WithDefaultEndpointBoundIPAddress(IPAddress.Loopback)
+            .WithDefaultEndpointBoundIPV6Address(IPAddress.IPv6None)
+            .WithDefaultEndpointPort(edge.MqttPort).Build());
+        server.InterceptingPublishAsync += args =>
+        {
+            if (args.ApplicationMessage.Topic.EndsWith("/scan", StringComparison.Ordinal))
+                received.Enqueue(args.ApplicationMessage.ConvertPayloadToString());
+            return Task.CompletedTask;
+        };
+        return server;
     }
 
     private static async Task CheckSession(Settings cfg, ScanStore store, UsbStation? usb = null)

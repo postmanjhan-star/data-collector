@@ -57,4 +57,27 @@ internal static class CollectorBinding
         copy.SmtStationPage = "";
         return UnifiedDeviceModel.Apply(copy, active);
     }
+
+    // Only project the active station devices into the MQTT inventory. Do not start a
+    // second set of readers, change the background configuration or enable legacy HTTP.
+    internal static Settings ForStation(CollectorOptions original, UsbStation? usb, StationInputs? inputs, bool test)
+    {
+        if (original.Edge is not { MqttEnabled: true } edge || edge.TestMode != test)
+            throw new InvalidOperationException("MQTT 未設定或收集環境已變更。請先核對 SODA 註冊及「掃描與傳送設定」。");
+        if ((usb == null) == (inputs == null) || (usb != null && string.IsNullOrEmpty(usb.Endpoint)))
+            throw new InvalidOperationException("同步收碼必須選擇實體掃描器。");
+        var selected = inputs?.Config.ScannerProfiles ??
+            new List<ScannerProfile> { Usb(original, usb!.Endpoint!, usb.Role, usb.Framing) };
+        var cfg = ForMqtt(original, selected, false).ToCore();
+        if (usb != null && cfg.Edge.Devices.Single().DeviceId != usb.Id)
+            throw new InvalidOperationException("USB 設備代號已變更，請重新確認。");
+        if (inputs != null)
+        {
+            // The WebSocket source filter and the scanner worker use the same persisted IDs.
+            foreach (var p in selected)
+                p.DeviceId = cfg.ScannerProfiles.Single(row => SameEndpoint(row, p)).DeviceId;
+        }
+        EdgeRuntime.Prepare(cfg);
+        return cfg;
+    }
 }

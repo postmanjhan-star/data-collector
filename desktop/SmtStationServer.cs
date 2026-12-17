@@ -36,6 +36,7 @@ internal sealed class SmtStationServer
     private readonly Dictionary<string, Input> _ports;
     private readonly bool _production;
     private readonly bool _operatorStart;
+    private readonly bool? _mqttTest;
     private int _occupied;
     private volatile int _port;
 
@@ -66,22 +67,23 @@ internal sealed class SmtStationServer
     internal bool Preview(string code) => _store == null && !_production && code.Length is > 0 and <= 100 &&
         !code.Any(char.IsControl) && _manual?.Writer.TryWrite(code) == true;
 
-    // USB production runs on a separate local store, with no background upload.
-    internal SmtStationServer(UsbStation usb, ScanStore store)
+    // A physical USB scanner can also share its MQTT store with a preview page.
+    internal SmtStationServer(UsbStation usb, ScanStore store, bool? mqttTest = null)
     {
-        if (!usb.Production || usb.Endpoint == null || !LocalScannerDiscovery.IsBarcodeScanner(usb.Endpoint))
+        if ((!usb.Production && mqttTest == null) || usb.Endpoint == null || !LocalScannerDiscovery.IsBarcodeScanner(usb.Endpoint))
             throw new ArgumentException("正式 USB 過站需要指定實體條碼掃描器。");
         _page = ValidatePage(usb.Url);
-        _production = true;
-        _operatorStart = true;
+        _mqttTest = mqttTest;
+        _production = _operatorStart = usb.Production;
         _store = store;
         _ports = new() { [usb.Id] = new Input("USB " + usb.Id, usb.Role, usb.Endpoint, true) };
     }
 
     // Only explicitly selected station inputs. Existing background collector
     // profiles never gain permission to forward network scans.
-    internal SmtStationServer(StationInputs inputs, ScanStore store)
+    internal SmtStationServer(StationInputs inputs, ScanStore store, bool? mqttTest = null)
     {
+        _mqttTest = mqttTest;
         _page = ValidatePage(inputs.Url);
         _production = inputs.Production;
         _operatorStart = inputs.Production;
@@ -192,7 +194,8 @@ internal sealed class SmtStationServer
         }
         long cursor = _store?.StationCursor() ?? 0;
         if (_store == null) _manual = Channel.CreateBounded<string>(8);
-        await Send(new { type = "ready", mode = _production ? "mes" : "preview", operatorStart = _operatorStart });
+        await Send(new { type = "ready", mode = _production ? "mes" : "preview", operatorStart = _operatorStart,
+            mqttEnvironment = _mqttTest is null ? null : _mqttTest.Value ? "test" : "production" });
         var closed = ws.ReceiveAsync(new ArraySegment<byte>(new byte[8]), token);
         int tick = 0;
         try

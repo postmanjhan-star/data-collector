@@ -1,0 +1,12 @@
+{
+  "Destination": "preview",
+  "AutoOpen": false,
+  "MqttTestMode": null,
+  "Source": "COM",
+  "Url": "http://nas.example.invalid/mes/SMT/html/smt_station_collector.html",
+  "Com": [
+    { "Enabled": true, "Address": "COM3", "Role": "manual", "Rate": "115200", "Framing": "lf" }
+  ],
+  "Network": [],
+  "DedupMs": 1500
+}

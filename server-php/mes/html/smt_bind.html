@@ -1,0 +1,2147 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>基板綁定 - SMT</title>
+<link rel="stylesheet" href="../css/bootstrap.min.css">
+<link rel="stylesheet" href="../css/bootstrap-icons.css">
+<link rel="stylesheet" href="assets/smt.css?v=20261130">
+<style>
+  .smt-status-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: inline-block;
+    background: #dc3545;
+    vertical-align: middle;
+  }
+  .smt-status-dot.on {
+    background: #198754;
+    box-shadow: 0 0 6px #198754;
+  }
+  .smt-scan-box {
+    height: 230px;
+    overflow: auto;
+    border: 1px solid #e9ecef;
+    border-radius: .55rem;
+    background: #fff;
+  }
+  .smt-scan-item {
+    display: flex;
+    justify-content: space-between;
+    gap: .5rem;
+    padding: .5rem .65rem;
+    border-bottom: 1px solid #f1f3f5;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: .92rem;
+  }
+  .smt-scan-item:last-child {
+    border-bottom: 0;
+  }
+  .smt-scan-item .coord {
+    color: #6c757d;
+    font-size: .78rem;
+    white-space: nowrap;
+  }
+  .smt-scan-empty {
+    padding: 2.5rem 1rem;
+    text-align: center;
+    color: #adb5bd;
+    font-size: .9rem;
+  }
+  .smt-bind-status .smt-result {
+    min-height: 220px;
+    padding: 1.5rem 1rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .smt-bind-status .smt-result-title {
+    font-size: 1.45rem;
+  }
+  .smt-bind-status .smt-result-code {
+    font-size: 1rem;
+  }
+  .smt-locked {
+    background: #f8f9fa !important;
+  }
+</style>
+</head>
+<body data-page="bind">
+<div id="smtHeader"></div>
+<main class="container-fluid px-3 px-lg-4 py-3" id="app"></main>
+
+<div class="modal fade" id="dupConfirmModal" tabindex="-1" aria-labelledby="dupConfirmTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="dupConfirmTitle">
+          <i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>確認解除重複綁定
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+      </div>
+      <div class="modal-body">
+        <div id="dupConfirmMessage"></div>
+        <div id="dupConfirmBarcodes" class="mt-2"></div>
+        <div class="alert alert-warning small mt-3 mb-0">
+          <i class="bi bi-info-circle me-1"></i>解除後會刪除該 PCB 的過站紀錄，同 Panel 其他 PCB 不受影響。
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
+          <i class="bi bi-x-lg me-1"></i>取消
+        </button>
+        <button type="button" class="btn btn-danger" id="dupConfirmOk" disabled>
+          <i class="bi bi-shield-exclamation me-1"></i>解除並重綁
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="../js/bootstrap.bundle.min.js"></script>
+<script src="../js/socket.io.min.js"></script>
+<script src="../js/api.js"></script>
+<script src="assets/smt_core.js?v=20261207"></script>
+<script>
+window.SmtPageInit = function () {
+  var app = Smt.el('app');
+  var query = Smt.getQuery();
+
+  function normalizeLine(value) {
+    var line = String(value || '').toUpperCase();
+    return /^[A-Z][0-9]$/.test(line) ? line : 'L1';
+  }
+
+  var FOR_LINE = normalizeLine(query.get('line'));
+  var LINE_LOCK_KEY = 'smt_bind_line_lock';
+  var lineLocked = false;
+
+  function readLineLock() {
+    try {
+      var raw = window.localStorage.getItem(LINE_LOCK_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+
+  function saveLineLock(meta) {
+    try { window.localStorage.setItem(LINE_LOCK_KEY, JSON.stringify(meta)); } catch (e) {}
+  }
+
+  function clearLineLock() {
+    try { window.localStorage.removeItem(LINE_LOCK_KEY); } catch (e) {}
+  }
+
+  var savedLineLock = readLineLock();
+  if (savedLineLock && /^[A-Z][0-9]$/.test(String(savedLineLock.line || '').toUpperCase())) {
+    FOR_LINE = String(savedLineLock.line).toUpperCase();
+    lineLocked = true;
+  }
+
+  var SOCKET_URL = query.get('socket') || window.SMT_SOCKET_URL || 'http://localhost:3000';
+
+  var socket = null;
+  var state = {
+    systemConnected: false,
+    ccdConnected: false,
+    startBusy: false,
+    productionStarted: false,
+    workOrderInfo: null,
+    currentWorkOrder: '',
+    operatorId: '',
+    side: '',
+    sideSource: '',
+    line: FOR_LINE,
+    noFixture: false,
+    noFixturePcbQty: 1,
+    trialMode: false,
+    targetFixtureQty: 0,
+    targetProductQty: 0,
+    activeFixtureKey: null,
+    activeFixtureLabel: '',
+    scannedFixtures: new Set(),
+    scannedProducts: new Map(),
+    pendingFixtureLookups: new Set(),
+    pendingLaserLookups: new Set(),
+    batchToken: 0,
+    isUploading: false,
+    isTaskCompleted: false,
+    history: [],
+    historySeq: 0,
+    boundTodayCount: 0,
+    boundPcbCount: 0,
+    boundTotalPcbCount: 0,
+    boundTargetCount: 0,
+    boundSummaryToken: 0,
+    rebindAttempted: false
+  };
+
+  app.innerHTML =
+    '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">' +
+      '<div><h4 class="smt-page-title mb-0">基板綁定</h4>' +
+        '<div class="smt-subtitle">CCD 治具／PCB 自動收集；滿片後自動上傳，完成後等待下一組條碼</div></div>' +
+      '<div class="d-flex flex-wrap align-items-center gap-3">' +
+        '<div class="small">系統 <span id="sysStatus" class="badge text-bg-secondary">連線中...</span></div>' +
+        '<div class="small">CCD <span id="ccdDot" class="smt-status-dot"></span> ' +
+          '<span id="ccdText" class="fw-bold text-danger">未連線</span></div>' +
+        '<span class="badge text-bg-light border" id="lineBadge">SMT 線別 <span class="smt-mono" id="lineText">' + Smt.esc(FOR_LINE) + '</span></span>' +
+        '<span class="badge text-bg-success border d-none" id="sideBadge"><i class="bi bi-layers me-1"></i>綁定面別 <span class="smt-mono" id="sideText">—</span></span>' +
+        '<button class="btn btn-sm btn-outline-primary" id="lineLockBtn"><i class="bi bi-lock me-1"></i>鎖定</button>' +
+        '<a class="btn btn-outline-secondary btn-sm" href="smt_monitor.html">' +
+          '<i class="bi bi-activity me-1"></i>生產監控</a>' +
+      '</div>' +
+    '</div>' +
+    '<div class="row g-3">' +
+      '<div class="col-xl-8">' +
+        '<div class="card mb-3">' +
+          '<div class="card-header"><i class="bi bi-sliders me-2"></i>A. 生產設定</div>' +
+          '<div class="card-body">' +
+            '<div class="row g-2 align-items-end">' +
+              '<div class="col-md-3"><label class="form-label">操作員工號 <span class="text-danger">*</span></label>' +
+                '<input class="form-control" id="operator" autocomplete="off" placeholder="例如 A1234"></div>' +
+              '<div class="col-md-3"><label class="form-label">工令 <span class="text-danger">*</span></label>' +
+                '<input class="form-control" id="workOrder" autocomplete="off" placeholder="例如 WO240915001"></div>' +
+              '<div class="col-md-3"><label class="form-label">面別</label>' +
+                '<select class="form-select" id="pcbSide">' +
+                  '<option value="">自動判定（優先取最新綁定面別）</option>' +
+                  '<option value="B">B 面</option><option value="T">T 面</option>' +
+                '</select></div>' +
+              '<div class="col-md-3">' +
+                '<div class="form-check mt-4 pt-2">' +
+                  '<input class="form-check-input" type="checkbox" id="noFixtureMode">' +
+                  '<label class="form-check-label fw-bold" for="noFixtureMode">無治具模式</label>' +
+                '</div>' +
+                '<div class="form-check">' +
+                  '<input class="form-check-input" type="checkbox" id="trialMode">' +
+                  '<label class="form-check-label fw-bold" for="trialMode">試產模式（非 ERP 工令）</label>' +
+                '</div>' +
+              '</div>' +
+              '<div class="col-md-3 d-none" id="noFixturePcbQtyWrap">' +
+                '<label class="form-label">PCB 連版數 <span class="text-danger">*</span></label>' +
+                '<input class="form-control" id="noFixturePcbQty" type="number" min="1" value="1" disabled>' +
+              '</div>' +
+              '<div class="col-md-3 d-none trial-field" id="trialProductWrap">' +
+                '<label class="form-label">成品編號 <span class="text-danger">*</span></label>' +
+                '<input class="form-control" id="trialProductIdno" autocomplete="off" placeholder="例如 TEST-SEMI-1S" disabled>' +
+              '</div>' +
+              '<div class="col-md-3 d-none trial-field" id="trialQtyWrap">' +
+                '<label class="form-label">訂單數量 <span class="text-danger">*</span></label>' +
+                '<input class="form-control" id="trialOrderQty" type="number" min="1" placeholder="例如 800" disabled>' +
+              '</div>' +
+              '<div class="col-md-3 d-none trial-field" id="trialPartWrap">' +
+                '<label class="form-label">品名</label>' +
+                '<input class="form-control" id="trialPartName" autocomplete="off" placeholder="選填" disabled>' +
+              '</div>' +
+              '<div class="col-12 d-none" id="trialHint">' +
+                '<div class="alert alert-warning py-2 px-3 small mb-0">' +
+                  '<i class="bi bi-exclamation-triangle me-1"></i>試產模式：工令不需存在於 ERP，請人工輸入工令、成品編號與訂單數量；' +
+                  '資料會以試產標記儲存。' +
+                '</div>' +
+              '</div>' +
+              '<div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">' +
+                '<div class="smt-hint" id="startHint">等待系統與 CCD 連線後即可開始生產。</div>' +
+                '<button class="btn btn-primary btn-lg" id="startBtn" disabled>' +
+                  '<i class="bi bi-play-circle me-1"></i>開始生產</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card mb-3">' +
+          '<div class="card-header d-flex justify-content-between align-items-center">' +
+            '<span><i class="bi bi-clipboard-data me-2"></i>B. 工令資訊</span>' +
+            '<span class="badge text-bg-secondary" id="woState">尚未帶入</span>' +
+          '</div>' +
+          '<div class="card-body">' +
+            '<div class="row g-3">' +
+              '<div class="col-6 col-md-4"><div class="small text-muted">作業者姓名</div><div class="fw-bold" id="woOperator">—</div></div>' +
+              '<div class="col-6 col-md-4"><div class="small text-muted">成品編號</div><div class="fw-bold smt-mono" id="woProduct">—</div></div>' +
+              '<div class="col-6 col-md-4"><div class="small text-muted">品名</div><div class="fw-bold" id="woPart">—</div></div>' +
+              '<div class="col-6 col-md-4"><div class="small text-muted">訂單數量</div><div class="fw-bold text-primary" id="woQty">—</div></div>' +
+              '<div class="col-6 col-md-4"><div class="small text-muted">預定完工日</div><div id="woDue">—</div></div>' +
+              '<div class="col-6 col-md-4"><div class="small text-muted">規格說明</div><div id="woSpec">—</div></div>' +
+              '<div class="col-6 col-md-4"><div class="small text-muted">生產設定</div><div id="woProduction">—</div></div>' +
+              '<div class="col-12 col-md-4"><div class="small text-muted">備註</div><div id="woRemark">—</div></div>' +
+            '</div>' +
+            '<div class="alert alert-light border small mb-0 mt-3">' +
+              '<i class="bi bi-info-circle me-1"></i>開始生產後會鎖定設定；上傳成功後自動保留工令，等待下一組條碼。' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+            '<span><i class="bi bi-upc-scan me-2"></i>C. CCD 條碼收集區</span>' +
+            '<div class="d-flex flex-wrap align-items-center gap-2">' +
+              '<span class="small text-muted">最新接收</span>' +
+              '<span class="badge text-bg-dark smt-mono" id="lastBarcode">等待掃描...</span>' +
+              '<button class="btn btn-sm btn-outline-danger" id="addVirtualNgBtn" disabled>' +
+                '<i class="bi bi-plus-square me-1"></i>新增虛擬 NG 條碼</button>' +
+              '<button class="btn btn-sm btn-outline-secondary" id="clearBatchBtn">' +
+                '<i class="bi bi-arrow-counterclockwise me-1"></i>清除本組</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="card-body">' +
+            '<div class="row g-3">' +
+              '<div class="col-lg-7">' +
+                '<div class="row g-3">' +
+                  '<div class="col-md-6">' +
+                    '<div class="card h-100 border-primary">' +
+                      '<div class="card-header d-flex justify-content-between align-items-center py-2">' +
+                        '<span><i class="bi bi-tools me-1"></i>治具條碼</span>' +
+                        '<span class="small"><b id="fixtureCount">0</b> / <span id="fixtureTarget">-</span></span>' +
+                      '</div>' +
+                      '<div class="card-body p-2">' +
+                        '<div id="fixtureList" class="smt-scan-box"><div class="smt-scan-empty">等待治具條碼</div></div>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="col-md-6">' +
+                    '<div class="card h-100 border-success">' +
+                      '<div class="card-header d-flex justify-content-between align-items-center py-2">' +
+                        '<span><i class="bi bi-upc-scan me-1"></i>PCB 條碼</span>' +
+                        '<span class="small"><b id="productCount">0</b> / <span id="productTarget">-</span></span>' +
+                      '</div>' +
+                      '<div class="card-body p-2">' +
+                        '<div id="productList" class="smt-scan-box"><div class="smt-scan-empty">等待 PCB 條碼</div></div>' +
+                      '</div>' +
+                    '</div>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="col-lg-5">' +
+                '<div class="smt-bind-status" id="statusBoard"></div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="col-xl-4">' +
+        '<div class="card mb-3">' +
+          '<div class="card-header d-flex justify-content-between align-items-center">' +
+            '<span><i class="bi bi-signpost-split me-2"></i>作業流程</span>' +
+            '<button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#workflowBox">展開</button>' +
+          '</div>' +
+          '<div class="collapse" id="workflowBox">' +
+            '<div class="card-body small">' +
+              '<ol class="mb-0 ps-3">' +
+                '<li class="mb-2">等待系統與 CCD 連線。</li>' +
+                '<li class="mb-2">輸入工號、工令與面別，按「開始生產」帶入工令。</li>' +
+                '<li class="mb-2">刷入治具條碼，系統帶入同組治具條碼與槽位數。</li>' +
+                '<li class="mb-2">無治具模式：勾選並輸入 PCB 連版數，直接刷 PCB 條碼。</li>' +
+                '<li class="mb-2">試產模式：勾選並手動輸入成品編號與訂單數量，可綁定非 ERP 工令。</li>' +
+                '<li class="mb-2">依序刷入 PCB 條碼，數量達槽位數／連版數即自動上傳。</li>' +
+                '<li>上傳成功後直接刷下一組條碼（無治具模式直接刷 PCB）。</li>' +
+              '</ol>' +
+              '<div class="smt-hint mt-2">SMT 線別由網址參數指定，例如 <span class="smt-mono">smt_bind.html?line=L2</span>；預設 L1。' +
+                '可在右上角按「鎖定」將本機固定在該線別。' +
+                'Socket 預設為 <span class="smt-mono">http://localhost:3000</span>，可用 <span class="smt-mono">?socket=http://主機:3000</span> 覆寫。</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card mb-3">' +
+          '<div class="card-header d-flex justify-content-between align-items-center">' +
+            '<span><i class="bi bi-arrow-repeat me-2"></i>換面生產</span>' +
+            '<button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#sideStartBox">展開</button>' +
+          '</div>' +
+          '<div class="collapse" id="sideStartBox">' +
+            '<div class="card-body">' +
+              '<div class="mb-3">' +
+                '<div class="fw-bold small"><span class="badge text-bg-success me-1">模式一</span>換面綁定（不同 Panel）</div>' +
+                '<div class="small mt-1" id="sideSwitchInfo">開始生產後可切換面別，綁定另一面的新 Panel。</div>' +
+                '<button class="btn btn-outline-success w-100 mt-2" id="sideSwitchBtn" disabled>' +
+                  '<i class="bi bi-arrow-left-right me-1"></i>切換至另一面綁定</button>' +
+                '<div class="smt-hint mt-2">依半成品設定切換目前綁定面別，只影響接下來綁定的新 Panel，不變更既有 Panel；若已在該面會提示。</div>' +
+              '</div>' +
+              '<hr class="my-2">' +
+              '<div>' +
+                '<div class="fw-bold small"><span class="badge text-bg-primary me-1">模式二</span>既有 Panel 換面（相同治具、PCB）</div>' +
+                '<div class="small mt-1" id="sideStartInfo">開始生產後可為此工令全部 Panel 建立另一面。</div>' +
+                '<button class="btn btn-outline-primary w-100 mt-2" id="sideStartBtn" disabled>' +
+                  '<i class="bi bi-play-circle me-1"></i>建立另一面（全部 Panel）</button>' +
+                '<div class="smt-hint mt-2">依目前工令已綁定的 Panel 批次建立另一面；半成品為單面、或所有 Panel 兩面皆已有資料時不可建立。建立前會請您確認上一面別已生產完成。</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card mb-3">' +
+          '<div class="card-header"><i class="bi bi-archive me-2"></i>完成綁定數量</div>' +
+          '<div class="card-body py-2">' +
+            '<div class="small text-muted text-center mb-1">綁定 PCB 統計（依面別）</div>' +
+            '<div class="row g-0 text-center">' +
+              '<div class="col-4"><div class="small text-muted">今日</div>' +
+                '<div class="fw-bold fs-5" id="boundTodayCount">—</div></div>' +
+              '<div class="col-4 border-start"><div class="small text-muted">累計</div>' +
+                '<div class="fw-bold fs-5" id="boundPcbCount">—</div></div>' +
+              '<div class="col-4 border-start"><div class="small text-muted">目標</div>' +
+                '<div class="fw-bold fs-5" id="boundTargetCount">—</div></div>' +
+            '</div>' +
+            '<div class="small text-muted text-center mt-1" id="boundContext"></div>' +
+            '<div class="small text-warning mt-1 d-none" id="boundLineHint"></div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card mb-3">' +
+          '<div class="card-header d-flex justify-content-between align-items-center">' +
+            '<span><i class="bi bi-clock-history me-2"></i>最新上傳紀錄</span>' +
+            '<span class="badge text-bg-light border" id="historyCount">0 / 5</span>' +
+          '</div>' +
+          '<div class="card-body p-0" id="historyList">' +
+            '<div class="p-4 text-muted text-center">尚無上傳紀錄</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+          '<div class="card-header"><i class="bi bi-terminal me-2"></i>除錯資訊</div>' +
+          '<div class="card-body">' +
+            '<pre class="smt-json small bg-light border rounded p-2 mb-0" id="debug">尚無資料</pre>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  var el = Smt.el;
+  var lineBadge = el('lineBadge');
+  var lineText = el('lineText');
+  var lineLockBtn = el('lineLockBtn');
+  var sideBadge = el('sideBadge');
+  var sideText = el('sideText');
+  var operatorInput = el('operator');
+  var workOrderInput = el('workOrder');
+  var sideSelect = el('pcbSide');
+  var startBtn = el('startBtn');
+  var startHint = el('startHint');
+  var sysStatus = el('sysStatus');
+  var ccdDot = el('ccdDot');
+  var ccdText = el('ccdText');
+  var lastBarcode = el('lastBarcode');
+  var fixtureList = el('fixtureList');
+  var productList = el('productList');
+  var fixtureCount = el('fixtureCount');
+  var fixtureTarget = el('fixtureTarget');
+  var productCount = el('productCount');
+  var productTarget = el('productTarget');
+  var statusBoard = el('statusBoard');
+  var historyList = el('historyList');
+  var historyCount = el('historyCount');
+  var boundTodayCount = el('boundTodayCount');
+  var boundPcbCount = el('boundPcbCount');
+  var boundTargetCount = el('boundTargetCount');
+  var boundContext = el('boundContext');
+  var boundLineHint = el('boundLineHint');
+  var debug = el('debug');
+  var clearBatchBtn = el('clearBatchBtn');
+  var addVirtualNgBtn = el('addVirtualNgBtn');
+  var woState = el('woState');
+  var woOperator = el('woOperator');
+  var woProduct = el('woProduct');
+  var woPart = el('woPart');
+  var woQty = el('woQty');
+  var woDue = el('woDue');
+  var woSpec = el('woSpec');
+  var woProduction = el('woProduction');
+  var woRemark = el('woRemark');
+  var sideStartInfo = el('sideStartInfo');
+  var sideStartBtn = el('sideStartBtn');
+  var sideSwitchInfo = el('sideSwitchInfo');
+  var sideSwitchBtn = el('sideSwitchBtn');
+  var noFixtureModeEl = el('noFixtureMode');
+  var noFixturePcbQtyEl = el('noFixturePcbQty');
+  var noFixturePcbQtyWrap = el('noFixturePcbQtyWrap');
+  var trialModeEl = el('trialMode');
+  var trialProductIdnoEl = el('trialProductIdno');
+  var trialOrderQtyEl = el('trialOrderQty');
+  var trialPartNameEl = el('trialPartName');
+  var trialProductWrap = el('trialProductWrap');
+  var trialQtyWrap = el('trialQtyWrap');
+  var trialPartWrap = el('trialPartWrap');
+  var trialHint = el('trialHint');
+
+  // ---------- 重複條碼確認彈窗（取代瀏覽器 confirm） ----------
+  var dupModalEl = document.getElementById('dupConfirmModal');
+  var dupConfirmOkEl = document.getElementById('dupConfirmOk');
+  var dupModalInstance = null;
+  var dupModalResolver = null;
+  var dupModalSettled = true;
+  var dupConfirmTimer = null;
+
+  function armDupConfirmButton() {
+    if (!dupConfirmOkEl) { return; }
+    var remain = 2;
+    dupConfirmOkEl.disabled = true;
+    dupConfirmOkEl.innerHTML = '<i class="bi bi-shield-exclamation me-1"></i>請先閱讀（' + remain + '）';
+    if (dupConfirmTimer) { clearInterval(dupConfirmTimer); }
+    dupConfirmTimer = setInterval(function () {
+      remain -= 1;
+      if (remain > 0) {
+        dupConfirmOkEl.innerHTML = '<i class="bi bi-shield-exclamation me-1"></i>請先閱讀（' + remain + '）';
+      } else {
+        clearInterval(dupConfirmTimer);
+        dupConfirmTimer = null;
+        dupConfirmOkEl.disabled = false;
+        dupConfirmOkEl.innerHTML = '<i class="bi bi-shield-exclamation me-1"></i>解除並重綁';
+      }
+    }, 1000);
+  }
+
+  function settleDupModal(confirmed) {
+    if (dupModalSettled) { return; }
+    dupModalSettled = true;
+    if (dupConfirmTimer) { clearInterval(dupConfirmTimer); dupConfirmTimer = null; }
+    var resolve = dupModalResolver;
+    dupModalResolver = null;
+    if (dupModalInstance) { dupModalInstance.hide(); }
+    if (!confirmed) { state.isUploading = false; }
+    if (resolve) { resolve(confirmed); }
+  }
+
+  function askDuplicateRebind(side, barcodes) {
+    return new Promise(function (resolve) {
+      if (!window.bootstrap || !dupModalEl) {
+        var fallback = '此條碼已在此工令同面別(' + (side || '—') + ')綁定，是否要解除 Panel 綁定並刪除過站紀錄？\n' +
+          '(同 Panel 其他 PCB 不動)' + (barcodes.length ? '\n\n' + barcodes.join('、') : '');
+        resolve(window.confirm(fallback));
+        return;
+      }
+      if (!dupModalInstance) {
+        dupModalInstance = new window.bootstrap.Modal(dupModalEl);
+      }
+      var msgEl = document.getElementById('dupConfirmMessage');
+      var codeEl = document.getElementById('dupConfirmBarcodes');
+      if (msgEl) {
+        msgEl.innerHTML = '此條碼已在此工令同面別 <b>' + Smt.esc(side || '—') +
+          '</b> 綁定，是否要解除 Panel 綁定並刪除過站紀錄？' +
+          '<div class="text-muted small mt-1">(同 Panel 其他 PCB 不動)</div>';
+      }
+      if (codeEl) {
+        codeEl.innerHTML = barcodes.length
+          ? '<div class="smt-mono small bg-light border rounded p-2" style="word-break:break-all">' +
+            barcodes.map(function (code) { return Smt.esc(code); }).join('<br>') + '</div>'
+          : '';
+      }
+      state.isUploading = true;
+      dupModalSettled = false;
+      dupModalResolver = resolve;
+      dupModalInstance.show();
+      armDupConfirmButton();
+    });
+  }
+
+  if (dupModalEl) {
+    dupModalEl.addEventListener('hidden.bs.modal', function () { settleDupModal(false); });
+  }
+  if (dupConfirmOkEl) {
+    dupConfirmOkEl.addEventListener('click', function () { settleDupModal(true); });
+  }
+
+
+  operatorInput.value = Smt.getOperator();
+
+  function applyLineLockState(locked) {
+    lineLocked = !!locked;
+    lineText.textContent = FOR_LINE;
+    if (lineLocked) {
+      lineBadge.className = 'badge text-bg-primary';
+      lineLockBtn.className = 'btn btn-sm btn-outline-secondary';
+      lineLockBtn.innerHTML = '<i class="bi bi-unlock me-1"></i>解除';
+      saveLineLock({ line: FOR_LINE });
+    } else {
+      lineBadge.className = 'badge text-bg-light border';
+      lineLockBtn.className = 'btn btn-sm btn-outline-primary';
+      lineLockBtn.innerHTML = '<i class="bi bi-lock me-1"></i>鎖定';
+      clearLineLock();
+    }
+  }
+
+  function updateSideBadge() {
+    if (!sideBadge) {
+      return;
+    }
+    if (state.productionStarted && (state.side === 'T' || state.side === 'B')) {
+      var sourceLabel = state.sideSource === 'LATEST' ? '最新'
+        : state.sideSource === 'AUTO' ? '自動' : '手動';
+      sideText.textContent = state.side + '（' + sourceLabel + '）';
+      sideBadge.className = 'badge border ' +
+        (state.side === 'B' ? 'text-bg-warning' : 'text-bg-primary');
+      sideBadge.classList.remove('d-none');
+    } else {
+      sideText.textContent = '—';
+      sideBadge.classList.add('d-none');
+    }
+  }
+
+  function updateSideStartUi() {
+    var info = state.workOrderInfo;
+    var ready = !!(state.currentWorkOrder && info);
+    var mode = info ? String(info.production_mode || '').toUpperCase() : '';
+    var first = info ? String(info.production_first_side || '').toUpperCase() : '';
+    var second = info ? String(info.production_second_side || '').toUpperCase() : '';
+    var canCreate = ready
+      && mode === 'DOUBLE'
+      && (first === 'T' || first === 'B')
+      && (second === 'T' || second === 'B')
+      && info.production_config_complete === true;
+
+    var onSecondSide = (second === 'T' || second === 'B') && state.side === second;
+    var hasBindingData = state.boundTotalPcbCount > 0;
+    sideStartBtn.disabled = !canCreate || (onSecondSide && hasBindingData);
+    sideSwitchBtn.disabled = !canCreate;
+    if (!ready) {
+      sideStartInfo.innerHTML = '<span class="text-muted">開始生產後可為此工令全部 Panel 建立另一面。</span>';
+      sideSwitchInfo.innerHTML = '<span class="text-muted">開始生產後可切換面別，綁定另一面的新 Panel。</span>';
+      return;
+    }
+    var text = '工令 <span class="smt-mono">' + Smt.esc(state.currentWorkOrder) + '</span>　生產設定：' +
+      Smt.esc(info.production_label || '未設定');
+    if (mode === 'SINGLE') {
+      text += '<div class="text-danger mt-1">此半成品為單面生產，無法建立另一面。</div>';
+    } else if (!canCreate) {
+      text += '<div class="text-danger mt-1">半成品尚未設定雙面生產順序，無法建立另一面。</div>';
+    } else {
+      text += '<div class="mt-1">將為所有已綁定 Panel 建立 <b>' + first + ' → ' + second + '</b> 的 <b>' + second + '</b> 面。</div>';
+      if (onSecondSide && hasBindingData) {
+        text += '<div class="text-muted mt-1">目前已在此工令第二面且有綁定資料，無需再建立。</div>';
+      }
+    }
+    sideStartInfo.innerHTML = text;
+
+    var switchText = '';
+    if (mode === 'SINGLE') {
+      switchText = '<div class="text-danger mt-1">此半成品為單面生產，無法切換面別綁定。</div>';
+    } else if (!canCreate) {
+      switchText = '<div class="text-danger mt-1">半成品尚未設定雙面生產順序，無法切換面別。</div>';
+    } else {
+      var currentSide = (state.side === 'T' || state.side === 'B') ? state.side : '';
+      if (currentSide === second) {
+        switchText = '工令 <span class="smt-mono">' + Smt.esc(state.currentWorkOrder) + '</span>　目前已在 <b>' +
+          second + '</b> 面，可直接綁定新 Panel。';
+      } else {
+        switchText = '工令 <span class="smt-mono">' + Smt.esc(state.currentWorkOrder) + '</span>　目前面別 <b>' +
+          (currentSide || '—') + '</b>，切換後為 <b>' + second + '</b> 面；可繼續綁定新 Panel。';
+      }
+    }
+    sideSwitchInfo.innerHTML = switchText;
+  }
+
+  function setDebug(data) {
+    debug.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  }
+
+  function setStatus(kind, title, detail, hint, retry) {
+    var cls = kind === 'ok' ? 'smt-ok'
+      : kind === 'warn' ? 'smt-warn'
+      : kind === 'fail' ? 'smt-fail'
+      : 'smt-idle';
+    var html =
+      '<div class="smt-result ' + cls + '">' +
+        '<div class="smt-result-title">' + Smt.esc(title) + '</div>' +
+        (detail ? '<div class="mt-2">' + Smt.esc(detail) + '</div>' : '') +
+        (hint ? '<div class="mt-2 small">' + Smt.esc(hint) + '</div>' : '') +
+        (retry ? '<button type="button" class="btn btn-sm btn-light mt-3" id="retryUploadBtn">' +
+          '<i class="bi bi-arrow-clockwise me-1"></i>重試上傳</button>' : '') +
+      '</div>';
+    statusBoard.innerHTML = html;
+    if (retry) {
+      var btn = el('retryUploadBtn');
+      if (btn) {
+        btn.addEventListener('click', function () {
+          if (!state.isUploading) {
+            autoUpload();
+          }
+        });
+      }
+    }
+  }
+
+  function updateStartButton() {
+    if (state.startBusy) {
+      startBtn.disabled = true;
+      startBtn.className = 'btn btn-primary btn-lg';
+      startBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>查詢工令...';
+      startHint.textContent = '正在查詢工令資訊...';
+      return;
+    }
+    if (state.productionStarted) {
+      startBtn.disabled = false;
+      startBtn.className = 'btn btn-danger btn-lg';
+      startBtn.innerHTML = '<i class="bi bi-stop-circle me-1"></i>暫停生產';
+      startHint.textContent = state.noFixture
+        ? '生產中（無治具）：請刷入 PCB 條碼，滿 ' + state.noFixturePcbQty + ' 片後會自動上傳。'
+        : '生產中：請刷入治具條碼，滿片後會自動上傳。';
+      return;
+    }
+    var ready = state.systemConnected && state.ccdConnected;
+    startBtn.disabled = !ready;
+    startBtn.className = ready ? 'btn btn-primary btn-lg' : 'btn btn-secondary btn-lg';
+    startBtn.innerHTML = '<i class="bi bi-play-circle me-1"></i>開始生產';
+    if (!state.systemConnected) {
+      startHint.textContent = '等待系統連線（SMT_Server.py）...';
+    } else if (!state.ccdConnected) {
+      startHint.textContent = '系統已連線，等待 CCD 條碼機連線...';
+    } else {
+      startHint.textContent = '系統與 CCD 已連線，可以開始生產。';
+    }
+  }
+
+  function setSystemStatus(connected) {
+    state.systemConnected = !!connected;
+    sysStatus.textContent = connected ? '系統已連線' : '系統斷線';
+    sysStatus.className = 'badge ' + (connected ? 'text-bg-success' : 'text-bg-danger');
+    if (!connected) {
+      setCcdStatus(false);
+    }
+    updateStartButton();
+    refreshIdleStatus();
+  }
+
+  function setCcdStatus(connected) {
+    state.ccdConnected = !!connected;
+    ccdDot.className = 'smt-status-dot' + (connected ? ' on' : '');
+    ccdText.textContent = connected ? '已連線' : '未連線';
+    ccdText.className = 'fw-bold ' + (connected ? 'text-success' : 'text-danger');
+    updateStartButton();
+    refreshIdleStatus();
+  }
+
+  function refreshIdleStatus() {
+    if (state.productionStarted || state.startBusy || state.isUploading) {
+      return;
+    }
+    if (!state.systemConnected) {
+      setStatus('warn', '等待系統連線', '請確認 SMT_Server.py 已啟動，網址：' + SOCKET_URL);
+    } else if (!state.ccdConnected) {
+      setStatus('warn', '等待 CCD 連線', '請確認條碼機已連上 SMT_Server.py');
+    } else {
+      setStatus('idle', '可以開始生產', '請輸入工號與工令後按「開始生產」');
+    }
+  }
+
+  function updateNoFixtureUi(locked) {
+    var checked = !!noFixtureModeEl.checked;
+    var isLocked = locked === undefined ? state.productionStarted : !!locked;
+    noFixturePcbQtyWrap.classList.toggle('d-none', !checked);
+    noFixturePcbQtyEl.disabled = !checked || isLocked;
+    noFixturePcbQtyEl.classList.toggle('smt-locked', isLocked);
+    if (checked) {
+      var qty = Number(noFixturePcbQtyEl.value);
+      if (!Number.isInteger(qty) || qty < 1) {
+        noFixturePcbQtyEl.value = 1;
+      }
+    }
+  }
+
+  function updateTrialUi(locked) {
+    var checked = !!trialModeEl.checked;
+    var isLocked = locked === undefined ? state.productionStarted : !!locked;
+    trialProductWrap.classList.toggle('d-none', !checked);
+    trialQtyWrap.classList.toggle('d-none', !checked);
+    trialPartWrap.classList.toggle('d-none', !checked);
+    if (trialHint) {
+      trialHint.classList.toggle('d-none', !checked);
+    }
+    [trialProductIdnoEl, trialOrderQtyEl, trialPartNameEl].forEach(function (input) {
+      input.disabled = !checked || isLocked;
+      input.classList.toggle('smt-locked', isLocked);
+    });
+  }
+
+  function setInputsLocked(locked) {
+    operatorInput.disabled = locked;
+    workOrderInput.disabled = locked;
+    sideSelect.disabled = locked;
+    noFixtureModeEl.disabled = locked;
+    trialModeEl.disabled = locked;
+    operatorInput.classList.toggle('smt-locked', locked);
+    workOrderInput.classList.toggle('smt-locked', locked);
+    sideSelect.classList.toggle('smt-locked', locked);
+    noFixtureModeEl.classList.toggle('smt-locked', locked);
+    trialModeEl.classList.toggle('smt-locked', locked);
+    updateNoFixtureUi(locked);
+    updateTrialUi(locked);
+  }
+
+  function setWorkOrderInfo(info) {
+    if (!info) {
+      woOperator.textContent = '—';
+      woProduct.textContent = '—';
+      woPart.textContent = '—';
+      woQty.textContent = '—';
+      woDue.textContent = '—';
+      woSpec.textContent = '—';
+      woProduction.textContent = '—';
+      woProduction.className = '';
+      woRemark.textContent = '—';
+      woState.textContent = '尚未帶入';
+      woState.className = 'badge text-bg-secondary';
+      return;
+    }
+    woOperator.textContent = info.operator_name || info.operator_id || '—';
+    woProduct.textContent = info.product_idno || '—';
+    woPart.textContent = info.part_name || info.product_name || '—';
+    woQty.textContent = info.order_quantity !== undefined && info.order_quantity !== null
+      ? info.order_quantity : '—';
+    woDue.textContent = info.due_date || '—';
+    woSpec.textContent = info.spec_1 || '—';
+    woProduction.textContent = info.production_label || '未設定';
+    woProduction.className = info.production_config_complete === true
+      ? 'fw-bold text-success'
+      : 'fw-bold text-danger';
+    woRemark.textContent = info.remark || '—';
+    if (info.trial) {
+      woState.textContent = '試產已帶入';
+      woState.className = 'badge text-bg-warning';
+    } else {
+      woState.textContent = '已帶入';
+      woState.className = 'badge text-bg-success';
+    }
+  }
+
+  function normalizeFixtureResponse(res) {
+    if (!res || (res.status !== 'success' && res.status !== 'ok')) {
+      return null;
+    }
+    if (res.found === false) {
+      return null;
+    }
+    if (res.data && (res.data.fixture_code || res.data.barcodes)) {
+      return res.data;
+    }
+    if (res.fixture) {
+      return res.fixture;
+    }
+    if (res.fixtures && res.fixtures.length) {
+      return res.fixtures[0];
+    }
+    if (res.data && res.data.fixture) {
+      return res.data.fixture;
+    }
+    return null;
+  }
+
+  function isFixtureMaterialMatch(materialCode, materialFamily, productIdno) {
+    var product = String(productIdno || '').trim();
+    if (!product) {
+      return false;
+    }
+    var material = String(materialCode || '').trim();
+    if (material && material === product) {
+      return true;
+    }
+    var family = String(materialFamily || '').trim();
+    if (!family) {
+      return false;
+    }
+    return family === product || product.indexOf(family + '-') === 0;
+  }
+
+  function validateFixture(fixture, seedCode) {
+    var fixtureCode = fixture.fixture_code || seedCode;
+    if (Number(fixture.is_active) !== 1) {
+      return '治具「' + fixtureCode + '」已停用，不能使用';
+    }
+    if (fixture.status === 'MAINTENANCE' || fixture.status === 'RETIRED') {
+      return '治具「' + fixtureCode + '」目前狀態為 ' + fixture.status + '，不能使用';
+    }
+    var material = String(fixture.applicable_material_code || '').trim();
+    var materialFamily = String(fixture.applicable_material_family || '').trim();
+    if (!material && !materialFamily) {
+      return '治具「' + fixtureCode + '」未設定適用半成品／基板或家族，請先至治具主檔補登';
+    }
+    var productIdno = state.workOrderInfo ? state.workOrderInfo.product_idno : '';
+    if (!productIdno) {
+      return '工令缺少產品編號，無法驗證治具「' + fixtureCode + '」的適用材料／家族';
+    }
+    if (!isFixtureMaterialMatch(material, materialFamily, productIdno)) {
+      var applies = [];
+      if (material) {
+        applies.push('材料「' + material + '」');
+      }
+      if (materialFamily) {
+        applies.push('家族「' + materialFamily + '」');
+      }
+      return '治具「' + fixtureCode + '」適用' + applies.join('／') +
+        '，與工令產品編號「' + productIdno + '」不符，不可使用';
+    }
+    var slotCount = Number(fixture.slot_count);
+    if (!Number.isInteger(slotCount) || slotCount < 1) {
+      return '治具「' + fixtureCode + '」未設定槽位數，請先至治具主檔補登';
+    }
+    var useLimit = fixture.use_limit;
+    var reflowCount = Number(fixture.reflow_count || 0);
+    if (useLimit !== null && useLimit !== undefined && useLimit !== '' &&
+        Number(useLimit) >= 0 && reflowCount >= Number(useLimit)) {
+      return '治具「' + fixtureCode + '」已達過爐使用上限（' +
+        reflowCount + ' / ' + useLimit + '）';
+    }
+    return '';
+  }
+
+  function renderFixtureList() {
+    var codes = Array.from(state.scannedFixtures);
+    if (!codes.length) {
+      fixtureList.innerHTML = '<div class="smt-scan-empty">' +
+        (state.noFixture ? '無治具模式' : '等待治具條碼') + '</div>';
+      return;
+    }
+    fixtureList.innerHTML = codes.map(function (code) {
+      return '<div class="smt-scan-item"><span><i class="bi bi-tools me-1 text-primary"></i>' +
+        Smt.esc(code) + '</span></div>';
+    }).join('');
+    fixtureList.scrollTop = fixtureList.scrollHeight;
+  }
+
+  function renderProductList() {
+    var entries = Array.from(state.scannedProducts.entries());
+    if (!entries.length) {
+      productList.innerHTML = '<div class="smt-scan-empty">等待 PCB 條碼</div>';
+      return;
+    }
+    productList.innerHTML = entries.map(function (entry) {
+      var meta = entry[1] || {};
+      var right = '';
+      var iconClass = 'text-success';
+      if (meta.virtualNg) {
+        iconClass = 'text-danger';
+        right = '<span class="badge text-bg-danger">虛擬 NG</span>';
+      } else if (meta.laser) {
+        iconClass = 'text-info';
+        right = '<span class="badge text-bg-info">雷射帶入</span>';
+      } else if (meta.x !== null && meta.x !== undefined &&
+                 meta.y !== null && meta.y !== undefined) {
+        right = '<span class="coord">X:' + Smt.esc(meta.x) + ', Y:' + Smt.esc(meta.y) + '</span>';
+      }
+      return '<div class="smt-scan-item"><span><i class="bi bi-upc-scan me-1 ' + iconClass + '"></i>' +
+        Smt.esc(entry[0]) + '</span>' + right + '</div>';
+    }).join('');
+    productList.scrollTop = productList.scrollHeight;
+  }
+
+  function updateVirtualNgButton() {
+    if (!addVirtualNgBtn) { return; }
+    var canAdd = state.productionStarted
+      && !state.isUploading
+      && state.targetProductQty > 0
+      && state.scannedProducts.size < state.targetProductQty;
+    addVirtualNgBtn.disabled = !canAdd;
+  }
+
+  function generateVirtualNgBarcode() {
+    var code;
+    do {
+      code = 'VNG-' + Date.now().toString(36).toUpperCase() + '-' +
+        Math.random().toString(36).slice(2, 6).toUpperCase();
+    } while (state.scannedProducts.has(code));
+    return code;
+  }
+
+  function updateCounts() {
+    fixtureCount.textContent = state.scannedFixtures.size;
+    productCount.textContent = state.scannedProducts.size;
+    fixtureTarget.textContent = state.noFixture
+      ? '無'
+      : (state.targetFixtureQty > 0 ? state.targetFixtureQty : '-');
+    productTarget.textContent = state.targetProductQty > 0 ? state.targetProductQty : '-';
+    updateVirtualNgButton();
+  }
+
+  function resetBatch() {
+    state.batchToken++;
+    state.scannedFixtures.clear();
+    state.scannedProducts.clear();
+    state.pendingFixtureLookups.clear();
+    state.pendingLaserLookups.clear();
+    state.activeFixtureKey = null;
+    state.activeFixtureLabel = '';
+    state.targetFixtureQty = 0;
+    state.targetProductQty = 0;
+    state.isUploading = false;
+    state.isTaskCompleted = false;
+    state.rebindAttempted = false;
+
+    // 無治具模式：不需掃治具，直接以手動連版數準備下一盤
+    if (state.noFixture && state.productionStarted) {
+      state.activeFixtureKey = '__NO_FIXTURE__';
+      state.activeFixtureLabel = '無治具';
+      state.targetFixtureQty = 0;
+      state.targetProductQty = state.noFixturePcbQty;
+    }
+
+    lastBarcode.textContent = '等待掃描...';
+    renderFixtureList();
+    renderProductList();
+    updateCounts();
+  }
+
+  function resetAll() {
+    state.productionStarted = false;
+    state.noFixture = !!noFixtureModeEl.checked;
+    state.noFixturePcbQty = state.noFixture ? (Number(noFixturePcbQtyEl.value) || 1) : 0;
+    state.trialMode = !!trialModeEl.checked;
+    resetBatch();
+    state.workOrderInfo = null;
+    state.currentWorkOrder = '';
+    state.operatorId = '';
+    state.side = '';
+    state.sideSource = '';
+    updateSideBadge();
+    state.boundTodayCount = 0;
+    state.boundPcbCount = 0;
+    state.boundTotalPcbCount = 0;
+    state.boundTargetCount = 0;
+    state.boundSummaryToken++;
+    boundTodayCount.textContent = '—';
+    boundPcbCount.textContent = '—';
+    boundTargetCount.textContent = '—';
+    if (boundContext) {
+      boundContext.textContent = '';
+    }
+    if (boundLineHint) {
+      boundLineHint.textContent = '';
+      boundLineHint.classList.add('d-none');
+    }
+    setWorkOrderInfo(null);
+    updateSideStartUi();
+    setInputsLocked(false);
+    updateStartButton();
+    refreshIdleStatus();
+  }
+
+  function parseScanCodes(raw) {
+    var text = String(raw || '').trim();
+    if (!text) {
+      return [];
+    }
+    var result = [];
+    var re = /([^\s,]+)\s*,\s*(\d+)\s*,\s*(\d+)/g;
+    var match;
+    while ((match = re.exec(text)) !== null) {
+      result.push({
+        code: match[1],
+        x: Number(match[2]),
+        y: Number(match[3])
+      });
+    }
+    if (result.length) {
+      return result;
+    }
+    if (FOR_LINE === 'L3') {
+      // L3 條碼可能含空白（例：77028V-2426-T00000 0001），不可用空白切割；僅以分號分段。
+      text.split(/;+/).forEach(function (part) {
+        part = part.trim();
+        if (part) {
+          result.push({ code: part, x: null, y: null });
+        }
+      });
+      return result;
+    }
+    text.split(/[\s;]+/).forEach(function (part) {
+      part = part.trim();
+      if (part) {
+        result.push({ code: part, x: null, y: null });
+      }
+    });
+    return result;
+  }
+
+  function lookupFixture(code) {
+    if (state.pendingFixtureLookups.has(code)) {
+      return;
+    }
+    var token = state.batchToken;
+    state.pendingFixtureLookups.add(code);
+    setStatus('idle', '查詢治具主檔...', code);
+
+    Smt.apiGet('smt_master_fixtures.php', { barcode: code }).then(function (res) {
+      if (token !== state.batchToken || state.isTaskCompleted || state.isUploading) {
+        return;
+      }
+      var fixture = normalizeFixtureResponse(res);
+      if (!fixture) {
+        setStatus('warn', '治具條碼未登錄', code, '請先至治具主檔建立此條碼');
+        Smt.toast('治具條碼未登錄：' + code, 'warning');
+        return;
+      }
+      var error = validateFixture(fixture, code);
+      if (error) {
+        setStatus('warn', '治具無法使用', error);
+        Smt.toast(error, 'warning');
+        return;
+      }
+
+      var groupCodes = (fixture.barcodes || []).map(function (item) {
+        return String(item.barcode || '').trim();
+      }).filter(Boolean);
+      if (!groupCodes.length) {
+        groupCodes.push(String(fixture.fixture_code || code));
+      }
+      var unique = [];
+      var seen = new Set();
+      groupCodes.forEach(function (barcode) {
+        if (!seen.has(barcode)) {
+          seen.add(barcode);
+          unique.push(barcode);
+        }
+      });
+
+      state.activeFixtureKey = String(fixture.id || fixture.fixture_code || code);
+      state.activeFixtureLabel = String(fixture.fixture_code || code);
+      state.targetFixtureQty = unique.length;
+      state.targetProductQty = Number(fixture.slot_count);
+      unique.forEach(function (barcode) {
+        state.scannedFixtures.add(barcode);
+      });
+
+      renderFixtureList();
+      updateCounts();
+      setStatus(
+        'idle',
+        '請刷入 PCB 條碼',
+        '治具 ' + state.activeFixtureLabel + '：' + unique.length + ' 個條碼，需 ' +
+          state.targetProductQty + ' 片 PCB',
+        '已自動帶入同組治具條碼與槽位數'
+      );
+      Smt.toast('已帶入治具 ' + state.activeFixtureLabel, 'success');
+      setDebug(res);
+    }).catch(function (err) {
+      if (token !== state.batchToken || state.isTaskCompleted || state.isUploading) {
+        return;
+      }
+      setStatus('fail', '治具主檔查詢失敗', Smt.errText(err), '請確認 API 與網路狀態後重刷治具條碼');
+      Smt.toast(Smt.errText(err), 'danger');
+    }).finally(function () {
+      state.pendingFixtureLookups.delete(code);
+    });
+  }
+
+  function isIgnoredL3Barcode(code) {
+    return FOR_LINE === 'L3' && /^P\/N/i.test(String(code || '').trim());
+  }
+
+  function addProduct(code, x, y, virtualNg, laser) {
+    if (isIgnoredL3Barcode(code)) {
+      return;
+    }
+    if (state.targetProductQty <= 0) {
+      setStatus('warn', '尚未取得連板數',
+        state.noFixture ? '請先輸入 PCB 連版數' : '請先刷入治具條碼');
+      return;
+    }
+    if (state.scannedProducts.has(code)) {
+      Smt.toast('PCB 條碼重複：' + code, 'warning');
+      return;
+    }
+    if (state.scannedProducts.size >= state.targetProductQty) {
+      return;
+    }
+    state.scannedProducts.set(code, {
+      x: x,
+      y: y,
+      virtualNg: !!virtualNg,
+      laser: !!laser
+    });
+    renderProductList();
+    updateCounts();
+
+    if (state.scannedProducts.size >= state.targetProductQty) {
+      setStatus('idle', '條碼已滿，準備上傳...', '正在送出 Panel 綁定資料');
+      autoUpload();
+    } else {
+      setStatus(
+        'idle',
+        '持續接收 PCB 條碼',
+        '已收集 ' + state.scannedProducts.size + ' / ' + state.targetProductQty + ' 片',
+        '達到' + (state.noFixture ? '連版數' : '槽位數') + '後會自動上傳'
+      );
+    }
+  }
+
+  function lookupLaserGroup(code, x, y) {
+    if (FOR_LINE !== 'L3') {
+      addProduct(code, x, y);
+      return;
+    }
+    if (state.pendingLaserLookups.has(code)) {
+      return;
+    }
+    if (state.scannedProducts.has(code)) {
+      Smt.toast('PCB 條碼重複：' + code, 'warning');
+      return;
+    }
+
+    var token = state.batchToken;
+    state.pendingLaserLookups.add(code);
+    setStatus('idle', '查詢雷射條碼...', code);
+
+    var params = { barcode: code, for_line: 'L3' };
+    if (state.currentWorkOrder) {
+      params.work_order = state.currentWorkOrder;
+    }
+    if (state.side) {
+      params.pcb_side = state.side;
+    }
+
+    Smt.apiGet('smt_laser_barcode.php', params).then(function (res) {
+      if (token !== state.batchToken || state.isTaskCompleted || state.isUploading) {
+        return;
+      }
+      var data = res && res.data ? res.data : res;
+      var ok = res && (res.status === 'success' || res.status === 'ok');
+      if (!ok || !data || data.matched !== true) {
+        addProduct(code, x, y);
+        Smt.toast('查無雷射資料，以單片加入：' + code, 'warning');
+        return;
+      }
+
+      var group = Array.isArray(data.barcodes) ? data.barcodes.slice() : [];
+      var alreadyBound = Array.isArray(data.already_bound) ? data.already_bound : [];
+      if (!group.length) {
+        addProduct(code, x, y);
+        return;
+      }
+      if (state.targetProductQty > 0 && group.length !== state.targetProductQty) {
+        setStatus(
+          'fail',
+          '雷射條碼數量不符',
+          '同組 ' + group.length + ' 片，但目標為 ' + state.targetProductQty + ' 片',
+          '請確認' + (state.noFixture ? 'PCB 連版數' : '治具槽位數') + '設定'
+        );
+        Smt.toast('雷射條碼數量與目標不符，請確認設定', 'danger');
+        return;
+      }
+
+      var added = 0;
+      group.forEach(function (barcode) {
+        if (!barcode || state.scannedProducts.has(barcode)) {
+          return;
+        }
+        if (alreadyBound.indexOf(barcode) !== -1) {
+          return;
+        }
+        if (state.scannedProducts.size >= state.targetProductQty) {
+          return;
+        }
+        addProduct(barcode, null, null, false, true);
+        added += 1;
+      });
+
+      if (alreadyBound.length) {
+        Smt.toast('以下條碼已綁定，已略過：' + alreadyBound.join('、'), 'warning');
+      }
+      if (added > 0 && !state.isUploading) {
+        setStatus(
+          'idle',
+          '已帶入雷射條碼',
+          '同組 ' + group.length + ' 片，已加入 ' + added + ' 片',
+          '達到' + (state.noFixture ? '連版數' : '槽位數') + '後會自動上傳'
+        );
+      } else if (!alreadyBound.length && !state.isUploading) {
+        addProduct(code, x, y);
+      }
+      setDebug(res);
+    }).catch(function (err) {
+      if (token !== state.batchToken || state.isTaskCompleted || state.isUploading) {
+        return;
+      }
+      addProduct(code, x, y);
+      Smt.toast('雷射條碼查詢失敗，以單片加入：' + Smt.errText(err), 'warning');
+    }).finally(function () {
+      state.pendingLaserLookups.delete(code);
+    });
+  }
+
+  function processScanCode(item) {
+    if (!item || !item.code || state.isUploading) {
+      return;
+    }
+    if (isIgnoredL3Barcode(item.code)) {
+      return;
+    }
+    if (!state.activeFixtureKey) {
+      lookupFixture(item.code);
+      return;
+    }
+    if (state.scannedFixtures.has(item.code)) {
+      Smt.toast('治具條碼已收集：' + item.code, 'warning');
+      return;
+    }
+    if (FOR_LINE === 'L3') {
+      if (state.scannedProducts.has(item.code)) {
+        Smt.toast('PCB 條碼重複：' + item.code, 'warning');
+        return;
+      }
+      if (state.scannedProducts.size >= state.targetProductQty) {
+        return;
+      }
+      lookupLaserGroup(item.code, item.x, item.y);
+      return;
+    }
+    addProduct(item.code, item.x, item.y);
+  }
+
+  function handleSocketScan(raw) {
+    var text = String(raw || '').trim();
+    if (!text) {
+      return;
+    }
+    if (!state.productionStarted || !state.workOrderInfo) {
+      lastBarcode.textContent = text;
+      setStatus('warn', '尚未開始生產', '請先輸入工號與工令並按「開始生產」');
+      return;
+    }
+    if (state.isUploading) {
+      lastBarcode.textContent = text;
+      return;
+    }
+    if (!state.activeFixtureKey && state.pendingFixtureLookups.size > 0) {
+      lastBarcode.textContent = text;
+      setStatus('warn', '正在查詢治具主檔', '請稍候，查詢完成後再刷 PCB 條碼');
+      return;
+    }
+
+    var codes = parseScanCodes(text).filter(function (item) {
+      return !isIgnoredL3Barcode(item.code);
+    });
+    if (!codes.length) {
+      return;
+    }
+
+    if (state.isTaskCompleted) {
+      resetBatch();
+    }
+
+    lastBarcode.textContent = text;
+
+    if (!state.activeFixtureKey) {
+      processScanCode(codes[0]);
+      return;
+    }
+
+    codes.forEach(processScanCode);
+  }
+
+  function startProduction() {
+    if (state.startBusy) {
+      return;
+    }
+    var operatorId = operatorInput.value.trim();
+    var workOrder = workOrderInput.value.trim();
+    var side = sideSelect.value;
+    var noFixture = noFixtureModeEl.checked;
+    var manualPcbQty = Number(noFixturePcbQtyEl.value);
+    var trial = trialModeEl.checked;
+    var trialProduct = trialProductIdnoEl.value.trim();
+    var trialQty = Number(trialOrderQtyEl.value);
+    var trialPart = trialPartNameEl.value.trim();
+
+    if (!operatorId) {
+      Smt.toast('請輸入操作員工號', 'warning');
+      operatorInput.focus();
+      return;
+    }
+    if (!workOrder) {
+      Smt.toast('請輸入工令', 'warning');
+      workOrderInput.focus();
+      return;
+    }
+    if (trial && !trialProduct) {
+      Smt.toast('試產模式請輸入成品編號', 'warning');
+      trialProductIdnoEl.focus();
+      return;
+    }
+    if (trial && (!Number.isInteger(trialQty) || trialQty < 1)) {
+      Smt.toast('試產模式請輸入有效的訂單數量（>= 1）', 'warning');
+      trialOrderQtyEl.focus();
+      return;
+    }
+    if (noFixture && (!Number.isInteger(manualPcbQty) || manualPcbQty < 1)) {
+      Smt.toast('無治具模式請輸入有效的 PCB 連版數（>= 1）', 'warning');
+      noFixturePcbQtyEl.focus();
+      return;
+    }
+    if (!state.systemConnected || !state.ccdConnected) {
+      Smt.toast('系統或 CCD 尚未連線', 'warning');
+      return;
+    }
+
+    state.noFixture = noFixture;
+    state.noFixturePcbQty = noFixture ? manualPcbQty : 0;
+    state.trialMode = trial;
+    state.startBusy = true;
+    updateStartButton();
+    setStatus('idle', trial ? '查詢試產工令...' : '查詢工令中...', workOrder);
+
+    var request = {
+      work_order: workOrder,
+      operator_id: operatorId,
+      for_line: FOR_LINE,
+      pcb_side: side
+    };
+    if (trial) {
+      request.trial = true;
+      request.product_idno = trialProduct;
+      request.order_quantity = trialQty;
+      if (trialPart) {
+        request.part_name = trialPart;
+      }
+    }
+
+    Smt.apiPost('smt_get_work_order.php', request).then(function (res) {
+      if (!res || (res.status !== 'success' && res.status !== 'ok')) {
+        throw new Error((res && res.message) || '工令查詢失敗');
+      }
+      var info = res.data || res;
+      info.trial = !!info.trial || trial;
+      state.boundTargetCount = Number(info.order_quantity || 0);
+      var requestedSide = String(side || '').toUpperCase();
+      var autoSide = '';
+      var sideSource = 'INPUT';
+
+      if (requestedSide === '') {
+        var latestSide = String(info.latest_bound_side || '').toUpperCase();
+        if (latestSide === 'T' || latestSide === 'B') {
+          autoSide = latestSide;
+          sideSource = 'LATEST';
+        } else {
+          var configComplete = info.production_config_complete === true;
+          var firstSide = String(info.production_first_side || '').toUpperCase();
+          if (!configComplete || (firstSide !== 'T' && firstSide !== 'B')) {
+            state.workOrderInfo = info;
+            state.currentWorkOrder = workOrder;
+            state.operatorId = operatorId;
+            state.startBusy = false;
+            updateStartButton();
+            setWorkOrderInfo(info);
+            updateSideStartUi();
+            loadBoundSummary(workOrder);
+            setStatus(
+              'fail',
+              '無法自動判定面別',
+              '請先設定半成品生產面別與順序',
+              '可改用手動選擇面別，或先至材料清單設定'
+            );
+            Smt.toast('請先設定半成品生產面別與順序', 'danger');
+            setDebug(res);
+            return;
+          }
+          autoSide = firstSide;
+          sideSource = 'AUTO';
+        }
+      }
+
+      var effectiveSide = autoSide || requestedSide;
+      state.workOrderInfo = info;
+      state.currentWorkOrder = workOrder;
+      state.operatorId = operatorId;
+      state.side = effectiveSide;
+      state.sideSource = sideSource;
+      state.productionStarted = true;
+      updateSideBadge();
+      loadBoundSummary(workOrder);
+      Smt.setOperator(operatorId);
+      setWorkOrderInfo(info);
+      updateSideStartUi();
+      setInputsLocked(true);
+      resetBatch();
+      state.startBusy = false;
+      updateStartButton();
+
+      if (state.noFixture) {
+        setStatus(
+          'idle',
+          '等待 PCB 條碼（無治具）',
+          '工令 ' + workOrder + ' 已帶入，面別 ' + effectiveSide +
+            (sideSource === 'LATEST' ? '（最新綁定）' : sideSource === 'AUTO' ? '（自動）' : '') +
+            '，連版數 ' + state.noFixturePcbQty + ' 片',
+          '直接刷入 PCB 條碼，滿片後自動上傳' +
+              (FOR_LINE === 'L3' ? '；L3 刷任一 PCB 條碼會自動帶入同組' : '')
+        );
+      } else {
+        setStatus(
+          'idle',
+          '等待治具條碼',
+          '工令 ' + workOrder + ' 已帶入，面別 ' + effectiveSide +
+            (sideSource === 'LATEST' ? '（最新綁定）' : sideSource === 'AUTO' ? '（自動）' : ''),
+          '請刷入治具條碼，系統會自動帶入同組條碼與槽位數' +
+              (FOR_LINE === 'L3' ? '；L3 刷任一 PCB 條碼會自動帶入同組' : '')
+        );
+      }
+      setDebug(res);
+      if (!info.operator_found) {
+        Smt.toast('工號未在 schedule.users 找到，仍以輸入工號作業', 'warning');
+      }
+      if (!info.product_idno) {
+        Smt.toast('工令缺少產品編號，治具適用材料驗證可能失敗', 'warning');
+      }
+    }).catch(function (err) {
+      state.startBusy = false;
+      updateStartButton();
+      setStatus('fail', '工令帶入失敗', Smt.errText(err), '請確認工令後重試');
+      Smt.toast(Smt.errText(err), 'danger');
+    });
+  }
+
+  function stopProduction() {
+    if (state.isUploading) {
+      Smt.toast('上傳中，請稍候', 'warning');
+      return;
+    }
+    if (!window.confirm('確定要暫停生產嗎？設定會保留，欄位將解鎖。')) {
+      return;
+    }
+    resetAll();
+    setStatus('idle', '已暫停生產', '可修改工號、工令或面別後重新開始');
+  }
+
+  function handleDuplicateConflict(err) {
+    var data = (err && err.data) || {};
+    var side = data.pcb_side || state.side || '';
+    var details = Array.isArray(data.duplicate_details) ? data.duplicate_details : [];
+    var barcodes = [];
+    var seen = {};
+    details.forEach(function (detail) {
+      if (detail && detail.barcode && !seen[detail.barcode]) {
+        seen[detail.barcode] = true;
+        barcodes.push(detail.barcode);
+      }
+    });
+    if (!barcodes.length && Array.isArray(data.duplicates)) {
+      data.duplicates.forEach(function (code) {
+        if (code && !seen[code]) {
+          seen[code] = true;
+          barcodes.push(code);
+        }
+      });
+    }
+
+    var aoiBarcodes = [];
+    details.forEach(function (detail) {
+      if (detail && (detail.has_aoi === true || Number(detail.has_aoi) === 1) &&
+          detail.barcode && aoiBarcodes.indexOf(detail.barcode) === -1) {
+        aoiBarcodes.push(detail.barcode);
+      }
+    });
+    var hasAoi = aoiBarcodes.length > 0 || details.some(function (detail) {
+      return detail && (detail.has_aoi === true || Number(detail.has_aoi) === 1);
+    });
+    if (hasAoi) {
+      state.isTaskCompleted = true;
+      var aoiText = aoiBarcodes.length ? '（' + aoiBarcodes.join('、') + '）' : '';
+      setStatus('fail', 'PCB 已完成 AOI 檢驗',
+        '此 PCB' + aoiText + ' 已有 AOI 判定紀錄，無法解除綁定重新綁定', '請更換 PCB 條碼');
+      Smt.toast('此 PCB' + aoiText + ' 已完成 AOI 檢驗', 'danger');
+      setDebug(err.data || { code: err.code, message: err.message });
+      return;
+    }
+
+    if (state.rebindAttempted) {
+      state.isTaskCompleted = true;
+      setStatus('fail', '條碼仍重複', err.message, '請按「清除本組」後重新收集');
+      setDebug(err.data || { code: err.code, message: err.message });
+      return;
+    }
+
+    askDuplicateRebind(side, barcodes).then(function (confirmed) {
+      if (!confirmed) {
+        setStatus('warn', '已取消解除綁定', '如要重新綁定，請按「清除本組」後移除該 PCB 再重新收集');
+        return;
+      }
+
+      state.isUploading = true;
+      setStatus('idle', '解除舊綁定...', barcodes.join('、'));
+      var chain = Promise.resolve();
+      var failed = null;
+      barcodes.forEach(function (barcode) {
+        chain = chain.then(function () {
+          if (failed) {
+            return;
+          }
+          return Smt.apiPost('smt_pcb_rebind.php', {
+            barcode: barcode,
+            work_order: state.currentWorkOrder,
+            pcb_side: side,
+            operator_id: state.operatorId
+          }).catch(function (e) {
+            failed = e;
+          });
+        });
+      });
+      chain.then(function () {
+        if (failed) {
+          throw failed;
+        }
+        state.isUploading = false;
+        state.rebindAttempted = true;
+        loadBoundSummary(state.currentWorkOrder);
+        Smt.toast('已解除舊綁定，重新上傳', 'success');
+        autoUpload();
+      }).catch(function (e) {
+        state.isUploading = false;
+        if (e && e.code === 'E_AOI_EXISTS') {
+          var aoiBarcode = (e.data && e.data.barcode) || '';
+          var aoiLabel = aoiBarcode ? '（' + aoiBarcode + '）' : '';
+          setStatus('fail', 'PCB 已完成 AOI 檢驗',
+            '此 PCB' + aoiLabel + ' 已有 AOI 判定紀錄，無法解除綁定', '請更換 PCB 條碼');
+          Smt.toast('此 PCB' + aoiLabel + ' 已完成 AOI 檢驗', 'danger');
+        } else {
+          setStatus('fail', '解除舊綁定失敗', Smt.errText(e), '請按「清除本組」後重新收集');
+          Smt.toast((e && (e.message || e.code)) || '解除綁定失敗', 'danger');
+        }
+        setDebug((e && e.data) || { code: e && e.code, message: e && e.message });
+      });
+    });
+  }
+
+  function autoUpload() {
+    if (state.isUploading || state.isTaskCompleted || !state.workOrderInfo) {
+      return;
+    }
+    if (state.targetProductQty <= 0 || state.scannedProducts.size < state.targetProductQty) {
+      return;
+    }
+    if (state.scannedFixtures.size < state.targetFixtureQty) {
+      setStatus('fail', '治具條碼不足', '請重新刷入治具條碼');
+      return;
+    }
+
+    state.isUploading = true;
+    setStatus('idle', '上傳中...', '正在寫入 Panel 綁定資料');
+
+    var products = Array.from(state.scannedProducts.entries()).map(function (entry) {
+      return {
+        barcode: entry[0],
+        x: entry[1].x,
+        y: entry[1].y,
+        virtual_ng: !!entry[1].virtualNg
+      };
+    });
+    var virtualNgBarcodes = products.filter(function (p) { return p.virtual_ng; })
+      .map(function (p) { return p.barcode; });
+
+    var payload = {
+      work_order: state.currentWorkOrder,
+      operator_id: state.operatorId,
+      for_line: FOR_LINE,
+      pcb_qty: state.targetProductQty,
+      fixture_qty: state.noFixture ? 0 : state.targetFixtureQty,
+      prod_qty: state.workOrderInfo.order_quantity || 0,
+      no_fixture: !!state.noFixture,
+      products: products,
+      fixtures: state.noFixture ? [] : Array.from(state.scannedFixtures)
+    };
+    if (state.side) {
+      payload.pcb_side = state.side;
+    }
+    if (state.trialMode) {
+      payload.trial = true;
+      if (state.workOrderInfo.product_idno) {
+        payload.product_idno = state.workOrderInfo.product_idno;
+      }
+    }
+
+    Smt.apiPost('smt_bind.php', payload).then(function (res) {
+      state.isUploading = false;
+      if (!res || (res.status !== 'success' && res.status !== 'ok')) {
+        throw new Error((res && res.message) || '綁定上傳失敗');
+      }
+      var data = res.data || res;
+      var panelId = data.panel_id !== undefined ? data.panel_id : res.panel_id;
+      var sideText = data.pcb_side || res.pcb_side || state.side || '自動';
+      state.isTaskCompleted = true;
+      var successDetail = 'Panel ' + (panelId !== undefined ? panelId : '—') + '　' + sideText + ' 面';
+      if (virtualNgBarcodes.length) {
+        successDetail += '　虛擬 NG ' + virtualNgBarcodes.length + ' 片';
+      }
+      setStatus(
+        'ok',
+        '上傳成功',
+        successDetail,
+        state.noFixture
+          ? '可直接刷下一盤的第一片 PCB 條碼，系統會自動開始下一盤'
+          : '請更換下一組治具條碼，系統會自動開始下一盤'
+      );
+      Smt.toast('綁定成功：Panel ' + (panelId !== undefined ? panelId : '—'), 'success');
+      loadBoundSummary(state.currentWorkOrder);
+      addHistory(panelId, sideText, products.map(function (p) { return p.barcode; }), virtualNgBarcodes);
+      setDebug(res);
+    }).catch(function (err) {
+      state.isUploading = false;
+      if (err && err.code === 'E_DUPLICATE') {
+        handleDuplicateConflict(err);
+        return;
+      }
+      if (err && err.code === 'E_BOUND_OTHER_WO') {
+        state.isTaskCompleted = true;
+        setStatus('warn', 'PCB 已綁定其他工令', err.message,
+          '請按「清除本組」，移除該 PCB 後重新收集');
+        Smt.toast('PCB 已綁定其他工令，請更換', 'danger');
+        setDebug(err.data || { code: err.code, message: err.message });
+        return;
+      }
+      setStatus('fail', '上傳失敗', Smt.errText(err), '可重試上傳，或按「清除本組」重新收集', true);
+      Smt.toast(Smt.errText(err), 'danger');
+      setDebug(err.data || { code: err.code, message: err.message });
+    });
+  }
+
+  function addHistory(panelId, sideText, pcbCodes, ngPcbs) {
+    var now = new Date();
+    var time = now.toLocaleTimeString('zh-TW', { hour12: false });
+    state.historySeq += 1;
+    state.history.unshift({
+      uid: state.historySeq,
+      time: time,
+      panelId: panelId !== undefined ? panelId : '—',
+      side: sideText,
+      fixture: state.activeFixtureLabel || '—',
+      products: state.scannedProducts.size,
+      pcbs: Array.isArray(pcbCodes) ? pcbCodes.slice() : [],
+      ngPcbs: Array.isArray(ngPcbs) ? ngPcbs.slice() : []
+    });
+    if (state.history.length > 5) {
+      state.history.pop();
+    }
+    renderHistory();
+  }
+
+  function renderHistory() {
+    if (!state.history.length) {
+      historyList.innerHTML = '<div class="p-4 text-muted text-center">尚無上傳紀錄</div>';
+      historyCount.textContent = '0 / 5';
+      return;
+    }
+    historyCount.textContent = state.history.length + ' / 5';
+    historyList.innerHTML = state.history.map(function (item, index) {
+      var badge = index === 0 ? 'text-bg-success' : 'text-bg-secondary';
+      var collapseId = 'latestPcb-' + item.uid;
+      var pcbCodes = item.pcbs || [];
+      var ngPcbs = item.ngPcbs || [];
+      var pcbHtml = pcbCodes.length
+        ? pcbCodes.map(function (code) {
+            var isNg = ngPcbs.indexOf(code) !== -1;
+            return '<div class="d-flex justify-content-between align-items-center gap-2 border-bottom py-1">' +
+              '<span class="smt-mono small">' + Smt.esc(code) + '</span>' +
+              (isNg
+                ? '<span class="badge text-bg-danger">進料 NG</span>'
+                : '<button type="button" class="btn btn-sm btn-outline-danger" ' +
+                  'data-ng-barcode="' + Smt.esc(code) + '" data-ng-panel="' + Smt.esc(item.panelId) + '">' +
+                  '設為進料 NG</button>') +
+            '</div>';
+          }).join('')
+        : '<div class="small text-muted">無 PCB 條碼資料</div>';
+      return '<div class="p-3 border-bottom">' +
+        '<div class="d-flex justify-content-between align-items-center mb-1">' +
+          '<span class="badge ' + badge + '">' + (index === 0 ? '最新' : '-' + index) + '</span>' +
+          '<span class="small text-muted">' + Smt.esc(item.time) + '</span>' +
+        '</div>' +
+        '<div class="small"><b>Panel</b> <span class="smt-mono">' + Smt.esc(item.panelId) + '</span> ' +
+          (item.side === 'T' || item.side === 'B'
+            ? Smt.sideBadge(item.side)
+            : '<span class="badge text-bg-light border">' + Smt.esc(item.side || '—') + '</span>') +
+        '</div>' +
+        '<div class="small text-muted">治具 ' + Smt.esc(item.fixture) + '　PCB ' + item.products + ' 片</div>' +
+        '<button class="btn btn-sm btn-outline-secondary mt-2" type="button" ' +
+          'data-bs-toggle="collapse" data-bs-target="#' + collapseId + '">' +
+          '<i class="bi bi-upc-scan me-1"></i>展開 PCB 條碼</button>' +
+        '<div class="collapse mt-2" id="' + collapseId + '">' +
+          '<div class="border rounded p-2 bg-light">' + pcbHtml + '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function markIncomingNg(barcode, panelId) {
+    if (!state.currentWorkOrder) {
+      Smt.toast('請先開始生產載入工令', 'warning');
+      return;
+    }
+    if (!window.confirm('確定將 PCB「' + barcode + '」設為進料 NG？此板將不列入各站計數。')) {
+      return;
+    }
+    var wasNg = state.history.some(function (item) {
+      return (item.ngPcbs || []).indexOf(barcode) !== -1;
+    });
+    Smt.apiPost('smt_pcb_ng.php', {
+      panel_id: Number(panelId),
+      barcode: barcode,
+      work_order: state.currentWorkOrder,
+      for_line: FOR_LINE,
+      operator_id: state.operatorId,
+      reason: 'INCOMING_NG'
+    }).then(function (res) {
+      if (!res || (res.status !== 'success' && res.status !== 'ok')) {
+        throw new Error((res && res.message) || '標記進料 NG 失敗');
+      }
+      state.history.forEach(function (item) {
+        if (!item.pcbs || item.pcbs.indexOf(barcode) === -1) {
+          return;
+        }
+        item.ngPcbs = item.ngPcbs || [];
+        if (item.ngPcbs.indexOf(barcode) === -1) {
+          item.ngPcbs.push(barcode);
+        }
+      });
+      if (!wasNg) {
+        loadBoundSummary(state.currentWorkOrder);
+      }
+      var targetItem = state.history.find(function (item) {
+        return (item.pcbs || []).indexOf(barcode) !== -1;
+      });
+      renderHistory();
+      if (targetItem) {
+        var box = Smt.el('latestPcb-' + targetItem.uid);
+        if (box) { box.classList.add('show'); }
+      }
+      setDebug(res);
+      Smt.toast('已設為進料 NG：' + barcode, 'success');
+    }).catch(function (err) {
+      Smt.toast(Smt.errText(err), 'danger');
+      setDebug(err.data || { code: err.code, message: err.message });
+    });
+  }
+
+  function renderBoundSummary() {
+    boundTodayCount.textContent = state.boundTodayCount;
+    boundPcbCount.textContent = state.boundPcbCount;
+    boundTargetCount.textContent = state.boundTargetCount > 0 ? state.boundTargetCount : '—';
+  }
+
+  function loadBoundSummary(workOrder) {
+    var token = ++state.boundSummaryToken;
+    var side = (state.side === 'T' || state.side === 'B') ? state.side : '';
+    boundTodayCount.textContent = '…';
+    boundPcbCount.textContent = '…';
+    boundTargetCount.textContent = state.boundTargetCount > 0 ? state.boundTargetCount : '—';
+    if (boundContext) {
+      boundContext.textContent = '工令 ' + workOrder + '　' + FOR_LINE +
+        (side ? '　' + side + ' 面' : '') + (state.trialMode ? '　試產' : '');
+    }
+    if (boundLineHint) {
+      boundLineHint.textContent = '';
+      boundLineHint.classList.add('d-none');
+    }
+    var params = {
+      work_order: workOrder,
+      for_line: FOR_LINE,
+      trial: state.trialMode ? 1 : 0
+    };
+    if (side) {
+      params.pcb_side = side;
+    }
+    Smt.apiGet('smt_bound_summary.php', params).then(function (res) {
+      if (token !== state.boundSummaryToken) {
+        return;
+      }
+      if (!res || (res.status !== 'success' && res.status !== 'ok')) {
+        throw new Error((res && res.message) || '綁定統計載入失敗');
+      }
+      var data = res.data || res;
+      state.boundTodayCount = Number(data.today_pcb_count || 0);
+      state.boundPcbCount = Number(data.pcb_count || 0);
+      state.boundTotalPcbCount = Number(data.total_pcb_count || 0);
+      renderBoundSummary();
+      updateSideStartUi();
+
+      var lines = data.lines || [];
+      var lineFound = !lines.length || lines.some(function (row) {
+        return row.for_line === FOR_LINE;
+      });
+      if (boundLineHint && lines.length && !lineFound) {
+        var text = lines.map(function (row) {
+          return row.for_line + '（Panel ' + row.panel_count + '／PCB ' + row.pcb_count + '）';
+        }).join('、');
+        boundLineHint.textContent = '此工令綁定於 ' + text + '，與目前線別 ' + FOR_LINE + ' 不同。';
+        boundLineHint.classList.remove('d-none');
+      }
+      setDebug(res);
+    }).catch(function (err) {
+      if (token !== state.boundSummaryToken) {
+        return;
+      }
+      boundTodayCount.textContent = '—';
+      boundPcbCount.textContent = '—';
+      boundTargetCount.textContent = state.boundTargetCount > 0 ? state.boundTargetCount : '—';
+      setDebug(err.data || { code: err.code, message: err.message });
+      Smt.toast(Smt.errText(err), 'warning');
+    });
+  }
+
+  function initSocket() {
+    if (typeof window.io !== 'function') {
+      setSystemStatus(false);
+      setStatus('fail', 'Socket.IO 未載入', '請確認 ../js/socket.io.min.js 存在');
+      return;
+    }
+
+    try {
+      socket = window.io(SOCKET_URL, { reconnection: true });
+    } catch (e) {
+      setSystemStatus(false);
+      setStatus('fail', 'Socket 連線失敗', SOCKET_URL);
+      return;
+    }
+
+    socket.on('connect', function () {
+      setSystemStatus(true);
+      setCcdStatus(false);
+      if (!state.productionStarted) {
+        setStatus('idle', '系統已連線', '等待 CCD 條碼機連線...');
+      }
+    });
+
+    socket.on('disconnect', function () {
+      setSystemStatus(false);
+    });
+
+    socket.on('connect_error', function () {
+      setSystemStatus(false);
+    });
+
+    socket.on('ccd_status', function (data) {
+      setCcdStatus(!!(data && data.connected));
+    });
+
+    socket.on('scanned_barcode', function (data) {
+      var code = data && data.code !== undefined ? data.code : data;
+      handleSocketScan(code);
+    });
+  }
+
+  lineLockBtn.addEventListener('click', function () {
+    if (state.productionStarted) {
+      Smt.toast('生產中無法變更線別鎖定', 'warning');
+      return;
+    }
+    if (lineLocked) {
+      applyLineLockState(false);
+      Smt.toast('已解除線別鎖定', 'success');
+    } else {
+      applyLineLockState(true);
+      Smt.toast('已鎖定線別 ' + FOR_LINE, 'success');
+    }
+  });
+
+  historyList.addEventListener('click', function (event) {
+    var target = event.target;
+    var btn = target && target.closest ? target.closest('[data-ng-barcode]') : null;
+    if (!btn) {
+      return;
+    }
+    markIncomingNg(btn.getAttribute('data-ng-barcode'), btn.getAttribute('data-ng-panel'));
+  });
+
+  noFixtureModeEl.addEventListener('change', function () {
+    updateNoFixtureUi();
+    state.noFixture = !!noFixtureModeEl.checked;
+    state.noFixturePcbQty = state.noFixture ? (Number(noFixturePcbQtyEl.value) || 1) : 0;
+    updateCounts();
+    if (noFixtureModeEl.checked) {
+      if (!state.productionStarted && !state.startBusy) {
+        noFixturePcbQtyEl.focus();
+        setStatus('idle', '無治具模式',
+          '請輸入此 Panel 的 PCB 連版數',
+          '開始生產後直接刷 PCB 條碼，滿片自動上傳');
+      }
+    } else if (!state.productionStarted && !state.startBusy) {
+      refreshIdleStatus();
+    }
+  });
+
+  trialModeEl.addEventListener('change', function () {
+    updateTrialUi();
+    state.trialMode = !!trialModeEl.checked;
+    if (trialModeEl.checked) {
+      if (!state.productionStarted && !state.startBusy) {
+        trialProductIdnoEl.focus();
+        setStatus('idle', '試產模式',
+          '請輸入成品編號與訂單數量；工令可為非 ERP 工令',
+          '開始生產後資料會標記為試產');
+      }
+    } else if (!state.productionStarted && !state.startBusy) {
+      refreshIdleStatus();
+    }
+  });
+
+  startBtn.addEventListener('click', function () {
+    if (state.productionStarted) {
+      stopProduction();
+    } else {
+      startProduction();
+    }
+  });
+
+  addVirtualNgBtn.addEventListener('click', function () {
+    if (!state.productionStarted || !state.workOrderInfo) {
+      Smt.toast('請先開始生產', 'warning');
+      return;
+    }
+    if (state.isUploading) {
+      Smt.toast('上傳中，請稍候', 'warning');
+      return;
+    }
+    if (state.targetProductQty <= 0) {
+      Smt.toast(state.noFixture ? '請先輸入 PCB 連版數' : '請先刷入治具條碼', 'warning');
+      return;
+    }
+    if (state.scannedProducts.size >= state.targetProductQty) {
+      Smt.toast('PCB 條碼已滿', 'warning');
+      return;
+    }
+    var barcode = generateVirtualNgBarcode();
+    addProduct(barcode, null, null, true);
+    Smt.toast('已新增虛擬 NG 條碼：' + barcode, 'warning');
+  });
+
+  clearBatchBtn.addEventListener('click', function () {
+    if (state.isUploading) {
+      Smt.toast('上傳中，請稍候', 'warning');
+      return;
+    }
+    resetBatch();
+    if (state.productionStarted) {
+      if (state.noFixture) {
+        setStatus('idle', '等待 PCB 條碼（無治具）',
+          '本組已清除，連版數 ' + state.noFixturePcbQty + ' 片',
+          '請重新刷入 PCB 條碼');
+      } else {
+        setStatus('idle', '等待治具條碼', '本組已清除，請重新刷入治具條碼');
+      }
+    } else {
+      refreshIdleStatus();
+    }
+  });
+
+  sideStartBtn.addEventListener('click', function () {
+    var info = state.workOrderInfo;
+    if (!state.currentWorkOrder || !info) {
+      Smt.toast('請先開始生產載入工令', 'warning');
+      return;
+    }
+    var mode = String(info.production_mode || '').toUpperCase();
+    var first = String(info.production_first_side || '').toUpperCase();
+    var second = String(info.production_second_side || '').toUpperCase();
+    if (mode === 'SINGLE') {
+      Smt.toast('此半成品為單面生產，無法建立另一面', 'warning');
+      return;
+    }
+    if (mode !== 'DOUBLE' || (second !== 'T' && second !== 'B')) {
+      Smt.toast('半成品尚未設定雙面生產順序，無法建立另一面', 'danger');
+      return;
+    }
+    var op = (state.operatorId || Smt.getOperator() || '').trim();
+    if (!op) {
+      Smt.toast('請先開始生產或設定工號', 'warning');
+      return;
+    }
+    var msg = '請確認上一面（' + first + ' 面）已生產完成。\n\n' +
+      '將為工令「' + state.currentWorkOrder + '」所有已綁定 Panel 建立「' + second + '」面。\n' +
+      '確定要建立嗎？';
+    if (!window.confirm(msg)) {
+      return;
+    }
+    sideStartBtn.disabled = true;
+    var sideRequest = {
+      work_order: state.currentWorkOrder,
+      for_line: FOR_LINE,
+      pcb_side: second,
+      operator_id: op,
+      confirm_previous_side_completed: true
+    };
+    if (state.trialMode) {
+      sideRequest.trial = true;
+      if (info.product_idno) {
+        sideRequest.product_idno = info.product_idno;
+      }
+    }
+    Smt.apiPost('smt_side_start_by_workorder.php', sideRequest).then(function (res) {
+      if (!res || (res.status !== 'success' && res.status !== 'ok')) {
+        throw new Error((res && res.message) || '建立另一面失敗');
+      }
+      var data = res.data || res;
+      var created = data.panels_created !== undefined ? data.panels_created : 0;
+      var skipped = data.panels_skipped !== undefined ? data.panels_skipped : 0;
+      var incomplete = data.first_side_incomplete !== undefined ? data.first_side_incomplete : 0;
+      var detail = '建立 ' + created + ' 個 Panel' + (skipped ? '，略過 ' + skipped + ' 個（已存在）' : '');
+      if (incomplete > 0) {
+        detail += '；有 ' + incomplete + ' 個 Panel 的第一面尚未標記完成';
+      }
+      Smt.toast('已建立 ' + created + ' 個 Panel 的 ' + second + ' 面', 'success');
+      setStatus('ok', '已建立 ' + second + ' 面', detail, '可繼續掃描該面條碼');
+      setDebug(res);
+      loadBoundSummary(state.currentWorkOrder);
+    }).catch(function (err) {
+      Smt.toast(Smt.errText(err), 'danger');
+      setStatus('fail', '建立另一面失敗', Smt.errText(err));
+      setDebug(err.data || { code: err.code, message: err.message });
+    }).finally(function () {
+      updateSideStartUi();
+    });
+  });
+
+  sideSwitchBtn.addEventListener('click', function () {
+    var info = state.workOrderInfo;
+    if (!state.productionStarted || !state.currentWorkOrder || !info) {
+      Smt.toast('請先開始生產載入工令與工號', 'warning');
+      return;
+    }
+    var mode = String(info.production_mode || '').toUpperCase();
+    var first = String(info.production_first_side || '').toUpperCase();
+    var second = String(info.production_second_side || '').toUpperCase();
+    if (mode === 'SINGLE') {
+      Smt.toast('此半成品為單面生產，無法切換面別綁定', 'warning');
+      return;
+    }
+    if (mode !== 'DOUBLE' || (first !== 'T' && first !== 'B') ||
+        (second !== 'T' && second !== 'B') || info.production_config_complete !== true) {
+      Smt.toast('半成品尚未設定雙面生產順序，無法切換面別', 'danger');
+      return;
+    }
+    var current = (state.side === 'T' || state.side === 'B') ? state.side : '';
+    var target = second;
+    if (target === current) {
+      setStatus('warn', '已在 ' + current + ' 面', '目前已在另一面，可直接綁定新 Panel');
+      Smt.toast('目前已在 ' + current + ' 面，無需切換', 'warning');
+      return;
+    }
+    var pending = state.scannedFixtures.size > 0 || state.scannedProducts.size > 0;
+    var msg = '將目前綁定面別由 ' + (current || '—') + ' 切換為 ' + target + ' 面。\n' +
+      '僅影響接下來綁定的新 Panel，不變更既有 Panel。';
+    if (pending) {
+      msg += '\n\n目前收集中的本組條碼將被清除，確定切換嗎？';
+    }
+    if (!window.confirm(msg)) {
+      return;
+    }
+    if (pending) {
+      resetBatch();
+    }
+    state.side = target;
+    state.sideSource = '手動';
+    updateSideBadge();
+    updateSideStartUi();
+    loadBoundSummary(state.currentWorkOrder);
+    setStatus(
+      'idle',
+      '已切換至 ' + target + ' 面',
+      '可開始綁定「' + target + '」面的新 Panel',
+      '只影響接下來綁定的新 Panel，不會變更既有 Panel'
+    );
+    Smt.toast('已切換至 ' + target + ' 面，可開始綁定新 Panel', 'success');
+  });
+
+  updateNoFixtureUi(false);
+  updateTrialUi(false);
+  applyLineLockState(lineLocked);
+  updateSideBadge();
+  setWorkOrderInfo(null);
+  updateSideStartUi();
+  setDebug({ socket_url: SOCKET_URL, for_line: FOR_LINE });
+  updateCounts();
+  updateStartButton();
+  refreshIdleStatus();
+  initSocket();
+};
+
+Smt.start();
+</script>
+</body>
+</html>

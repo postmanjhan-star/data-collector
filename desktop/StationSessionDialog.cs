@@ -29,6 +29,7 @@ internal sealed class StationSessionDialog : Form
 {
     private readonly ScanStore? _store;
     private readonly StationInputs? _inputs;
+    private readonly Settings? _mqtt;
     private bool _autoOpen;
     private readonly bool _production;
     private readonly SmtStationServer _server;
@@ -44,23 +45,23 @@ internal sealed class StationSessionDialog : Form
     private bool? _connected;
     private RawKeyboardWindow? _reader;
 
-    public StationSessionDialog(StationInputs inputs, ScanStore store) : this(null, store, true, inputs) { }
-
-    public StationSessionDialog(UsbStation usb, ScanStore? store, bool autoOpen = true) : this(usb, store, autoOpen, null) { }
-
-    private StationSessionDialog(UsbStation? usb, ScanStore? store, bool autoOpen, StationInputs? inputs)
+    internal StationSessionDialog(UsbStation? usb, ScanStore? store, bool autoOpen = true,
+        StationInputs? inputs = null, Settings? mqtt = null)
     {
         _inputs = inputs;
+        _mqtt = mqtt;
         bool production = _production = inputs?.Production ?? usb!.Production;
         string? selected = usb?.Endpoint;
-        if (usb?.Production == true && (store == null || selected == null ||
+        if (usb != null && (production || mqtt != null) && (store == null || selected == null ||
             !RawKeyboardWindow.ListKeyboards().Contains(selected, StringComparer.OrdinalIgnoreCase)))
             throw new InvalidOperationException("USB 掃描器已變更，請重新開啟掃描與傳送設定確認設備。");
         _store = store;
         _autoOpen = autoOpen;
-        _server = inputs != null ? new SmtStationServer(inputs, store!) : production ? new SmtStationServer(usb!, store!) :
+        _server = inputs != null ? new SmtStationServer(inputs, store!, mqtt?.Edge.TestMode) :
+            production || mqtt != null ? new SmtStationServer(usb!, store!, mqtt?.Edge.TestMode) :
             new SmtStationServer(usb!.Url, usb.Id, selected != null, usb.Role);
         Text = (production ? "MES 正式過站 · " : "MES 預覽 · 不過站 · ") + (inputs?.Source ?? usb!.Id);
+        if (mqtt != null) Text += $"  +  {(mqtt.Edge.IsManaged ? "SODA" : "MQTT")} {(mqtt.Edge.TestMode ? "測試" : "正式")}";
         _status.Text = "正在啟動本機連線…";
         Font = new Font("Microsoft JhengHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
@@ -92,11 +93,29 @@ internal sealed class StationSessionDialog : Form
         var row = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
         row.Controls.AddRange(new Control[] { _send, _sample, _open });
         grid.Controls.Add(row, 0, 3);
-        grid.Controls.Add(new Label { Dock = DockStyle.Fill, ForeColor = production ? Color.Firebrick : Color.Teal, Text = production ?
+        var delivery = new Label { Dock = DockStyle.Fill, ForeColor = production ? Color.Firebrick : Color.Teal, Text = production ?
             "MES 正式 · 過站結果以網頁為準，不傳送到 SODA。\n結束時請先在網頁暫停過站，再關閉此視窗。" :
-            "僅供測試。不保留條碼、不發送 MQTT 或寫入 MES。\n關閉此視窗即可釋放 3010，回到主程式啟動收集。" }, 0, 4);
+            "僅供測試。不保留條碼、不發送 MQTT 或寫入 MES。\n關閉此視窗即可釋放 3010，回到主程式啟動收集。" };
+        grid.Controls.Add(delivery, 0, 4);
+        if (mqtt != null)
+        {
+            delivery.Text = "正在啟動 MQTT…";
+            int ticks = 0;
+            _timer.Tick += (_, _) =>
+            {
+                if (_closing || ticks++ % 6 != 0) return;
+                var counts = store!.MqttCounts();
+                var state = !mqtt.Edge.IsManaged ? "Broker" : MqttTransport.ManagedStatus.Phase switch
+                {
+                    "ready" => "SODA 已連線", "waiting_ack" => "等待 SODA 回執",
+                    "retry" => "SODA 重連中", _ => "SODA 連線中"
+                };
+                delivery.Text = $"{state} · 累計確認 {counts.Delivered} 筆，待確認 {counts.Pending} 筆\n" +
+                    "MQTT 在網頁未連線時仍會收碼。MES 過站結果請看網頁。";
+            };
+        }
         Controls.Add(grid);
-        _sample.Visible = inputs == null && !production;
+        _sample.Visible = inputs == null && !production && mqtt == null;
         _send.Visible = inputs == null && selected == null;
         _send.Click += (_, _) => ShowCode(_barcode.Text.Trim());
         _sample.Click += (_, _) => ShowCode("TEST-" + DateTime.Now.ToString("HHmmss"));
@@ -112,9 +131,9 @@ internal sealed class StationSessionDialog : Form
                 DeviceId = usb.Id, Framing = usb.Framing };
             _reader = new RawKeyboardWindow(new[] { scanner }, (source, code) =>
             {
-                if (_closing || _stop.IsCancellationRequested || !_server.HasClient) return;
+                if (_closing || _stop.IsCancellationRequested || (mqtt == null && !_server.HasClient)) return;
                 code = code.Trim();
-                if (!production) { ShowCode(code); return; }
+                if (!production && mqtt == null) { ShowCode(code); return; }
                 if (code.Length is 0 or > 100 || code.Any(char.IsControl))
                 {
                     _status.Text = "條碼格式不符，未傳送。";
@@ -140,11 +159,27 @@ internal sealed class StationSessionDialog : Form
 
     private async void StartSession()
     {
-        _worker = _inputs?.RunAsync(_server, _store!, _stop.Token) ?? _server.RunAsync(_stop.Token);
+        _worker = RunSessionAsync(_server, _inputs, _mqtt, _store, _stop.Token);
         _timer.Start();
         try { await _worker; }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
-        catch (Exception ex) { _timer.Stop(); _status.Text = ex.Message; }
+        catch (Exception ex) { _stop.Cancel(); _timer.Stop(); _status.Text = ex.Message; }
+    }
+
+    internal static async Task RunSessionAsync(SmtStationServer server, StationInputs? inputs, Settings? mqtt,
+        ScanStore? store, CancellationToken stop, int port = SmtStationServer.Port)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        // StationInputs or RawKeyboardWindow owns the scanner. MQTT consumes the same SQLite rows.
+        var station = inputs?.RunAsync(server, store!, linked.Token, port) ?? server.RunAsync(linked.Token, port);
+        if (mqtt == null) { await station; return; }
+        var sender = MqttTransport.RunAsync(mqtt, store!, linked.Token);
+        try { await Task.WhenAny(station, sender); }
+        finally
+        {
+            linked.Cancel();
+            await Task.WhenAll(station, sender);
+        }
     }
 
     private void UpdateLink()

@@ -53,7 +53,7 @@ async function stub() {
     const live=await open(true);
     async function connectLive(port) {
       await live.evaluate(port=>{
-        mock.emit({type:'ready',mode:'mes',operatorStart:true});
+        mock.emit({type:'ready',mode:'mes',operatorStart:true,mqttEnvironment:'test'});
         mock.emit({type:'status',any_connected:true,enabled:true,ports:[{port,connected:true,direction:'一般'}]});
         window.scanLive=code=>mock.emit({type:'scan',code,port,time:new Date().toISOString()});
       },port);
@@ -61,6 +61,7 @@ async function stub() {
     }
     await live.evaluate(()=>localStorage.setItem('smt_station_collector_lock',JSON.stringify({line:'L3',station:'st02'})));
     await connectLive('COM4');
+    assert.match(await live.textContent('#routeInfo'),/MQTT 測試/);
     assert.equal(await live.inputValue('#station'),'');
     assert.equal(await live.isDisabled('#operator'),true);
     await live.selectOption('#line','L2');
@@ -77,7 +78,40 @@ async function stub() {
     await live.evaluate(()=>scanLive('PCB-1'));
     assert.deepEqual(await live.evaluate(()=>calls[0].body),
       {station:'st02',barcode:'PCB-1',for_line:'L2',operator_id:'991',source:'SCAN_GUN'});
+    await live.evaluate(()=>{
+      window.visibility=hidden=>{
+        Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+      scanLive('WAITING');
+      visibility(true);
+      scanLive('HIDDEN');
+      pending.shift().resolve({status:'success'});
+    });
+    assert.match(await live.textContent('#stationWarning'),/WAITING/);
+    assert.match(await live.textContent('#stationWarning'),/HIDDEN/);
+    assert.equal(await live.inputValue('#operator'),'991');
+    assert.equal(await live.isDisabled('#station'),true);
+    await live.evaluate(()=>{
+      visibility(false);
+      mock.emit({type:'scan',code:'DELAYED',port:'COM4',time:new Date(Date.now()-500).toISOString()});
+    });
+    assert.equal(await live.textContent('#modeText'),'正式過站中');
+    assert.equal(await live.evaluate(()=>calls.length),1);
+    await live.evaluate(()=>scanLive('REOPEN'));
+    assert.equal(await live.evaluate(()=>calls.length),2);
+    assert.equal(await live.evaluate(()=>calls[1].body.operator_id),'991');
     await live.evaluate(()=>pending.shift().resolve({status:'success'}));
+    await live.evaluate(()=>{
+      window.dispatchEvent(new Event('blur'));
+      scanLive('OTHER-WINDOW');
+      window.dispatchEvent(new Event('focus'));
+    });
+    assert.equal(await live.inputValue('#operator'),'991');
+    assert.equal(await live.textContent('#modeText'),'正式過站中');
+    assert.match(await live.textContent('#stationWarning'),/OTHER-WINDOW/);
+    assert.equal(await live.evaluate(()=>calls.length),2);
+    console.log('PASS tab switch keeps lock, skips queued/background scans and resumes once');
     await live.click('#startStation');
     assert.equal(await live.inputValue('#operator'),'');
     await live.goto(address+'#collector=smt.'+'B'.repeat(48));

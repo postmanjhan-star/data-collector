@@ -5,6 +5,16 @@
 /desktop/obj/
 /server/bin/
 /server/obj/
+/.vs/
+
+# Site credentials and machine-local profiles. Track only sanitized templates.
+/server-php/mes/api/config.php*
+/server-php/mes/api/.env*
+/config/config.json
+/config/smt-inputs.json
+/config/*.local.*
+/config/*.pfx
+/config/*.key
 
 # Duplicate project files from the local export
 /.github/.github/

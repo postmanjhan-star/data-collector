@@ -18,6 +18,8 @@ internal sealed class StationChoices
     public string Destination { get; set; } = "preview";
     public bool AutoOpen { get; set; } = true;
     public bool KeepOthers { get; set; } = true;
+    // Null on older profiles and MES-only sessions. The MES mode never selects a broker.
+    public bool? MqttTestMode { get; set; }
     internal bool ResumeMes => Destination == "mes" && AutoOpen;
     public string Source { get; set; } = "USB";
     public string Url { get; set; } = "";

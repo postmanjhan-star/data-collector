@@ -119,6 +119,8 @@ internal sealed partial class MainForm
                 menu.Items[0].Text != "掃描與傳送設定")
                 throw new InvalidOperationException("Expected a single station entry in the compact settings menu");
             using (var station = new SmtStationDialog(new CollectorOptions {
+                SmtStationPage = "http://nas.example.invalid/mes/SMT/html/smt_station_collector.html",
+                Edge = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true, MqttHost = "broker.example.invalid", MqttUsername = "test" },
                 ScannerProfiles = new() {
                     new() { DeviceId = "S3", Transport = "serial", Role = "bottom", Host = "COM3" },
                     new() { DeviceId = "S4", Transport = "serial", Role = "top", Host = "COM4" }
@@ -164,13 +166,26 @@ internal sealed partial class MainForm
                         view.Save(Path.Combine(folder, "station-" + source + ".png"));
                     }
                 }
+                var mes = (CheckBox)station.Controls.Find("SendMes", true).Single();
+                var soda = (CheckBox)station.Controls.Find("SendMqtt", true).Single();
+                stationSource.SelectedItem = "COM";
+                stationMode.SelectedIndex = 1;
+                soda.Checked = true;
+                station.PerformLayout();
+                if (!mes.Checked || !stationMode.Visible || station.MqttOnly || stationMode.SelectedIndex != 1 || !autoOpen.Visible)
+                    throw new InvalidOperationException("Enabling MQTT changed the MES mode");
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } both)
+                {
+                    using var view = new Bitmap(station.Width, station.Height);
+                    station.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
+                    view.Save(Path.Combine(both, "station-both.png"));
+                }
                 stationSource.SelectedIndex = 0;
-                var dest = (ComboBox)station.Controls.Find("StationDestination", true).Single();
-                dest.SelectedIndex = 1;
+                mes.Checked = false;
                 station.PerformLayout();
                 var keepOthers = stationMode.Parent!.Controls.OfType<CheckBox>().Single();
                 if (!keepOthers.Visible || keepOthers.Height < keepOthers.Font.Height ||
-                    stationMode.Visible || !station.Mqtt || stationSource.Text != "USB")
+                    stationMode.Visible || !station.MqttOnly || stationSource.Text != "USB")
                     throw new InvalidOperationException("MQTT destination must preserve scanner and hide Web API controls");
                 if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } path)
                 {
@@ -178,7 +193,8 @@ internal sealed partial class MainForm
                     station.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
                     view.Save(Path.Combine(path, "station-MQTT.png"));
                 }
-                dest.SelectedIndex = 0;
+                mes.Checked = true;
+                soda.Checked = false;
                 if (stationMode.SelectedIndex != 0 || !stationMode.Visible)
                     throw new InvalidOperationException("Returning to Web API must use preview mode");
                 station.Hide();

@@ -51,7 +51,7 @@ window.SmtPageInit = function () {
   app.innerHTML =
     '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">' +
       '<div><h4 class="smt-page-title mb-0">過站作業（Data Collector）</h4>' +
-      '<div class="smt-subtitle">MES 網頁過站（Web API） · 此頁顯示過站結果，SODA 收碼狀態另看桌面。</div></div>' +
+      '<div class="smt-subtitle" id="routeInfo">MES 網頁過站（Web API） · 此頁顯示過站結果，SODA 收碼狀態另看桌面。</div></div>' +
       '<div class="d-flex flex-wrap align-items-center gap-3">' +
         '<div class="small">系統 <span id="sysStatus" class="badge text-bg-secondary">連線中...</span></div>' +
         '<div class="small" id="comStatus">掃描器未連線</div>' +
@@ -487,8 +487,10 @@ window.SmtPageInit = function () {
   var mode = '', armed = null, waiting = [], lastSeen = new Map(), running = false, lastStatus = 0;
   var startButton = Smt.el('startStation'), modeText = Smt.el('modeText'), warning = Smt.el('stationWarning');
   var pendingList = Smt.el('pendingList');
+  // Switching windows can leave a tab visible on another monitor.
+  var away = document.hidden || !document.hasFocus();
   function canStart() {
-    return mode === 'mes' && !document.hidden && stationReady && lineEl.value && stationEl.value &&
+    return mode === 'mes' && !away && !document.hidden && stationReady && lineEl.value && stationEl.value &&
       conn.system && comStatus && comStatus.any_connected && Date.now() - lastStatus <= 6000 && !armed && !running;
   }
   function focusOperator() {
@@ -512,19 +514,24 @@ window.SmtPageInit = function () {
       '請用鍵盤輸入本班工號並按 Enter，看到「正式過站中」後再掃碼。';
     pendingList.textContent = '等待送出 ' + waiting.length + ' 筆';
   }
-  function pause(reason) {
-    clearTimeout(entryTimer);
-    entryTimer = null;
-    if (operatorStart) operatorEl.value = '';
-    armed = null;
-    if (waiting.length) reason += '　未送出，請核對：' + waiting.map(function (s) {return s.code;}).join('、');
-    waiting = [];
+  function warnOperator(reason) {
     if (reason) {
       var note = document.createElement('div');
       note.textContent = reason;
       warning.prepend(note);
       if (warning.children.length > 20) warning.lastChild.remove();
     }
+  }
+  function clearQueue(reason) {
+    if (waiting.length) reason += '　未送出，請核對：' + waiting.map(function (s) {return s.code;}).join('、');
+    waiting = [];
+    warnOperator(reason);
+  }
+  function pause(reason) {
+    cancelEntry();
+    if (operatorStart) operatorEl.value = '';
+    armed = null;
+    clearQueue(reason);
     refreshControls();
   }
   function startPassing() {
@@ -570,7 +577,8 @@ window.SmtPageInit = function () {
     refreshControls();
     try {
       while (armed && waiting.length) {
-        if (document.hidden || !conn.system || Date.now() - lastStatus > 6000 || !stationLocked || armed.context !== lineEl.value + ' / ' + stationEl.value + ' / ' + operatorEl.value.trim() ||
+        if (away || document.hidden) { clearQueue('網頁在背景。'); break; }
+        if (!conn.system || Date.now() - lastStatus > 6000 || !stationLocked || armed.context !== lineEl.value + ' / ' + stationEl.value + ' / ' + operatorEl.value.trim() ||
             Date.now() - waiting[0].stamp > 15000) {
           pause('站點資料變更或等待逾時。'); break;
         }
@@ -604,7 +612,11 @@ window.SmtPageInit = function () {
         operatorEl.value = '';
         focusOperator();
       }
-      if (!running) setResult('idle', invalid ? '未讀取 · 不過站' : '僅預覽 · 未送出', code + '　' + label);
+      if (!running) setResult('idle', invalid ? '未讀取 · 不過站' : '僅預覽 · 未送 MES', code + '　' + label);
+      return;
+    }
+    if (away || document.hidden || (armed.resumedAt && scan.stamp < armed.resumedAt)) {
+      warnOperator('背景掃碼未送 MES，請核對：' + code);
       return;
     }
     if (invalid || scan.duplicate) {
@@ -644,6 +656,10 @@ window.SmtPageInit = function () {
       if (data.type === 'ready') {
         if (data.mode !== 'preview' && data.mode !== 'mes') { channel.close(); return; }
         operatorStart = data.mode === 'mes' && data.operatorStart === true;
+        Smt.el('routeInfo').textContent = data.mqttEnvironment ?
+          '同步收碼 · MQTT ' + (data.mqttEnvironment === 'test' ? '測試' : '正式') +
+          '環境。收碼狀態請看桌面，MES 僅在本頁顯示「正式過站中」且位於前景時送出。' :
+          'MES 網頁過站（Web API） · 過站結果以本頁為準。';
         comStatus = null;
         mode = data.mode; lastStatus = Date.now(); setSystemStatus(true); refreshControls();
         initializeStation();
@@ -673,10 +689,22 @@ window.SmtPageInit = function () {
       }
     }, 1500);
   }
-  document.addEventListener('visibilitychange', function () {
-    if (document.hidden && (armed || entryTimer)) pause('已切換視窗，請重新確認站點後再開始。');
-    if (!document.hidden) { refreshControls(); focusOperator(); }
-  });
+  function setAway(value) {
+    if (value === away) return;
+    away = value;
+    if (away) {
+      cancelEntry();
+      if (waiting.length) clearQueue('已切換視窗。');
+    } else if (armed) {
+      // Keep the operator only within this live session. Never replay background scans.
+      armed.resumedAt = Date.now();
+    }
+    refreshControls();
+    if (!away) focusOperator();
+  }
+  window.addEventListener('blur', function () { setAway(true); });
+  window.addEventListener('focus', function () { setAway(document.hidden); });
+  document.addEventListener('visibilitychange', function () { setAway(document.hidden || !document.hasFocus()); });
   refreshControls();
 
   // ---------- 過站 ----------

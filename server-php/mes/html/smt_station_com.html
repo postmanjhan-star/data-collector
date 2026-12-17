@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>過站作業（COM）- SMT</title>
+<link rel="stylesheet" href="../css/bootstrap.min.css">
+<link rel="stylesheet" href="../css/bootstrap-icons.css">
+<link rel="stylesheet" href="assets/smt.css?v=20261201">
+<style>
+  .smt-status-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: inline-block;
+    background: #dc3545;
+    vertical-align: middle;
+  }
+  .smt-status-dot.on {
+    background: #198754;
+    box-shadow: 0 0 6px #198754;
+  }
+  .smt-result.smt-dup {
+    background: #ffc107;
+    color: #212529;
+  }
+</style>
+</head>
+<body data-page="station_com">
+<div id="smtHeader"></div>
+<main class="container-fluid px-3 px-lg-4 py-3" id="app"></main>
+
+<div class="modal fade" id="comConfigModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-usb-serial me-2"></i>COM 條碼機設定</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-info py-2 small">
+          此設定會寫回本機的 <span class="smt-mono">SMT_Com_Server.ini</span>，儲存後立即重新連線 COM Port。
+          設定只影響「執行本程式（SMT_Com_Server.py）的這台電腦」。
+        </div>
+        <div class="row g-3 align-items-end">
+          <div class="col-6 col-md-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="cfgEnabled">
+              <label class="form-check-label" for="cfgEnabled">啟用 COM</label>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small text-muted">Baudrate</label>
+            <input type="number" class="form-control" id="cfgBaud" min="1" step="1" value="115200">
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small text-muted">去重 (ms)</label>
+            <input type="number" class="form-control" id="cfgDedup" min="0" step="100" value="1000">
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small text-muted">&nbsp;</label>
+            <button class="btn btn-outline-secondary w-100" id="cfgRefresh">
+              <i class="bi bi-arrow-clockwise me-1"></i>重新整理 Port
+            </button>
+          </div>
+        </div>
+        <hr>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label">上掃 COM Port</label>
+            <select class="form-select" id="cfgPortUp"></select>
+            <label class="form-label small text-muted mt-2">方向標籤</label>
+            <input class="form-control" id="cfgLabelUp" value="上掃" autocomplete="off">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">下掃 COM Port</label>
+            <select class="form-select" id="cfgPortDown"></select>
+            <label class="form-label small text-muted mt-2">方向標籤</label>
+            <input class="form-control" id="cfgLabelDown" value="下掃" autocomplete="off">
+          </div>
+        </div>
+        <div class="smt-hint mt-3" id="cfgAvailable"></div>
+        <div class="smt-hint mt-1" id="cfgPath"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+        <button type="button" class="btn btn-primary" id="cfgSave">
+          <i class="bi bi-save me-1"></i>儲存並套用
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="../js/bootstrap.bundle.min.js"></script>
+<script src="../js/socket.io.min.js"></script>
+<script src="../js/api.js"></script>
+<script src="../js/chart.js"></script>
+<script src="assets/smt_core.js?v=20261207"></script>
+<script>
+window.SmtPageInit = function () {
+  var app = Smt.el('app');
+  var query = Smt.getQuery();
+  var lastScan = { code: '', at: 0 };
+  var history = [];
+  var COM_URL = query.get('socket') || query.get('com') || window.SMT_COM_URL || 'http://localhost:3010';
+  var socket = null;
+  var conn = { system: false };
+  var comStatus = null;
+  var submitting = false;
+  var comModal = null;
+  var stationChart = null;
+
+  app.innerHTML =
+    '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">' +
+      '<div><h4 class="smt-page-title mb-0">過站作業（COM）</h4>' +
+      '<div class="smt-subtitle">COM Port 條碼機（上掃／下掃）；Panel 一次過站 fan-out 到每片 PCB</div></div>' +
+      '<div class="d-flex flex-wrap align-items-center gap-3">' +
+        '<div class="small">系統 <span id="sysStatus" class="badge text-bg-secondary">連線中...</span></div>' +
+        '<div class="small" id="comStatus">COM：未連線</div>' +
+        '<span class="badge text-bg-light border" id="stationLockBadge">未鎖定站點</span>' +
+        '<button class="btn btn-outline-primary btn-sm" id="openConfigBtn"><i class="bi bi-usb-serial me-1"></i>COM 設定</button>' +
+        '<a class="btn btn-outline-secondary btn-sm" href="smt_monitor.html" id="monitorLink"><i class="bi bi-activity me-1"></i>生產監控</a>' +
+      '</div>' +
+    '</div>' +
+    '<div class="row g-3">' +
+      '<div class="col-xl-7">' +
+        '<div class="card mb-3"><div class="card-header"><i class="bi bi-sliders me-2"></i>站點設定</div>' +
+          '<div class="card-body">' +
+          '<div class="row g-2 align-items-end">' +
+            '<div class="col-6 col-md-2"><label class="form-label small text-muted">SMT 線別</label>' +
+              '<select class="form-select" id="line"><option value="L1">L1</option><option value="L2">L2</option><option value="L3">L3</option></select></div>' +
+            '<div class="col-6 col-md-4"><label class="form-label small text-muted">站點</label>' +
+              '<select class="form-select" id="station"><option value="">載入中...</option></select></div>' +
+            '<div class="col-6 col-md-2"><label class="form-label small text-muted">面別</label>' +
+              '<select class="form-select" id="side" disabled title="面別由系統依綁定／換面自動判定"><option value="">自動</option></select></div>' +
+            '<div class="col-6 col-md-2"><label class="form-label small text-muted">工號</label>' +
+              '<input class="form-control" id="operator" autocomplete="off"></div>' +
+            '<div class="col-12 col-md-2">' +
+              '<button class="btn btn-outline-primary w-100" id="lockBtn"><i class="bi bi-lock me-1"></i>鎖定</button></div>' +
+          '</div>' +
+          '<div class="smt-hint mt-2" id="stationInfo"></div>' +
+        '</div></div>' +
+        '<div class="card mb-3"><div class="card-header"><i class="bi bi-clipboard-check me-2"></i>過站結果</div>' +
+          '<div class="card-body">' +
+            '<div class="form-control smt-big-input smt-mono d-flex align-items-center text-muted mb-2" id="scanDisplay">等待 COM 條碼機掃描...</div>' +
+            '<div id="result">' +
+              '<div class="smt-result smt-idle"><div class="smt-result-title">等待掃描</div>' +
+              '<div class="mt-2">請選擇站點後掃描條碼（面別自動判定）</div></div>' +
+            '</div>' +
+            '<div class="smt-hint mt-2" id="scannerConnHint">COM 服務：連線中...</div>' +
+            '<div class="smt-hint mt-1">上下掃可同時監聽；同碼 1.5 秒內重複由前端忽略，DB 另有唯一鍵防重複。</div>' +
+          '</div></div>' +
+        '<div class="card mb-3 border-warning"><div class="card-header d-flex justify-content-between align-items-center">' +
+          '<span><i class="bi bi-keyboard me-2"></i>鍵盤輸入條碼</span>' +
+          '<span class="badge text-bg-warning">測試用，未來會移除</span></div>' +
+          '<div class="card-body">' +
+            '<div class="input-group">' +
+              '<input class="form-control smt-mono" id="keyboardBarcode" autocomplete="off" placeholder="輸入條碼後按 Enter（測試用）">' +
+              '<button class="btn btn-primary" id="keyboardSubmit"><i class="bi bi-send me-1"></i>送出</button>' +
+            '</div>' +
+            '<div class="smt-hint mt-2">此區僅供測試頁面資料，不需要 COM 服務；不套用 1.5 秒同碼去重，方便重複測試。未來會刪除。</div>' +
+          '</div></div>' +
+      '</div>' +
+      '<div class="col-xl-5">' +
+
+        '<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">' +
+          '<span><i class="bi bi-inboxes me-2"></i>本次過站資訊</span>' +
+          '<span class="small text-muted" id="lastPassAt"></span></div>' +
+          '<div class="card-body">' +
+            '<div id="lastPassInfo"><div class="text-muted text-center py-3">尚無過站資訊</div></div>' +
+            '<hr class="my-2">' +
+            '<div id="stationOutput" style="position:relative;height:200px">' +
+              '<div class="text-muted small text-center pt-5">尚未查詢站別產出</div>' +
+            '</div>' +
+          '</div></div>' +
+
+          '<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center">' +
+          '<span><i class="bi bi-clock-history me-2"></i>執行紀錄</span>' +
+          '<button class="btn btn-sm btn-outline-secondary" id="clearHistory">清除</button></div>' +
+          '<div class="card-body py-2 border-bottom" id="historyStats">' +
+            '<div class="small text-muted text-center mb-1">過站 PCB 統計</div>' +
+            '<div class="row g-0 text-center">' +
+              '<div class="col-4"><div class="small text-muted">今日</div><div class="fw-bold fs-5" id="statToday">—</div></div>' +
+              '<div class="col-4 border-start"><div class="small text-muted">累計</div><div class="fw-bold fs-5" id="statTotal">—</div></div>' +
+              '<div class="col-4 border-start"><div class="small text-muted">目標</div><div class="fw-bold fs-5" id="statTarget">—</div></div>' +
+            '</div>' +
+            '<div class="small text-muted text-center mt-1" id="statContext"></div>' +
+          '</div>' +
+          '<div class="card-body p-0" id="history"><div class="p-4 text-muted text-center">尚無紀錄</div></div>' +
+        '</div>' +
+
+        '<div class="card"><div class="card-header"><i class="bi bi-terminal me-2"></i>除錯資訊</div>' +
+          '<div class="card-body p-0" id="debug"><div class="p-3 text-muted small">尚無資料</div></div></div>' +
+      '</div>' +
+    '</div>';
+
+  var lineEl = Smt.el('line');
+  var stationEl = Smt.el('station');
+  var sideEl = Smt.el('side');
+  var operatorEl = Smt.el('operator');
+  var lockBtn = Smt.el('lockBtn');
+  var scanDisplay = Smt.el('scanDisplay');
+  var keyboardEl = Smt.el('keyboardBarcode');
+  var LOCK_KEY = 'smt_station_com_lock';
+  var stationLocked = false;
+  operatorEl.value = Smt.getOperator();
+  if (query.get('line')) { lineEl.value = query.get('line'); }
+  if (query.get('station')) { stationEl.dataset.lock = query.get('station'); }
+
+  // ---------- COM 服務 API ----------
+  function comGet(path) {
+    if (!window.Api) { return Promise.reject(new Error('缺少 js/api.js')); }
+    return window.Api.get(COM_URL + path, null, { timeout: 6000 });
+  }
+
+  function comPost(path, body) {
+    if (!window.Api) { return Promise.reject(new Error('缺少 js/api.js')); }
+    return window.Api.post(COM_URL + path, body, { timeout: 10000 });
+  }
+
+  // ---------- 站點鎖定 ----------
+  function readSavedLock() {
+    try {
+      var raw = window.localStorage.getItem(LOCK_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function saveLock(meta) {
+    try { window.localStorage.setItem(LOCK_KEY, JSON.stringify(meta)); } catch (e) {}
+  }
+  function clearSavedLock() {
+    try { window.localStorage.removeItem(LOCK_KEY); } catch (e) {}
+  }
+  if (!stationEl.dataset.lock) {
+    var savedLock = readSavedLock();
+    if (savedLock && savedLock.station) {
+      if (savedLock.line) { lineEl.value = savedLock.line; }
+      stationEl.dataset.lock = savedLock.station;
+    }
+  }
+
+  function applyLockState(locked, meta) {
+    stationLocked = !!locked;
+    lineEl.disabled = stationLocked;
+    stationEl.disabled = stationLocked;
+    var badge = Smt.el('stationLockBadge');
+    if (stationLocked) {
+      stationEl.dataset.lock = stationEl.value || '';
+      badge.textContent = '已鎖定 ' + (stationEl.value || '—');
+      badge.className = 'badge text-bg-primary';
+      lockBtn.className = 'btn btn-outline-secondary w-100';
+      lockBtn.innerHTML = '<i class="bi bi-unlock me-1"></i>解除';
+      if (meta) { saveLock(meta); }
+    } else {
+      stationEl.dataset.lock = '';
+      badge.textContent = '未鎖定站點';
+      badge.className = 'badge text-bg-light border';
+      lockBtn.className = 'btn btn-outline-primary w-100';
+      lockBtn.innerHTML = '<i class="bi bi-lock me-1"></i>鎖定';
+      clearSavedLock();
+    }
+  }
+
+  function stationKey(item) { return item.station_key || item.key || ''; }
+  function stationName(item) { return item.station_name || item.name || stationKey(item); }
+
+  function loadStations() {
+    lineEl.disabled = true;
+    stationEl.innerHTML = '<option value="">載入中...</option>';
+    Smt.apiGet('smt_get_station_names.php', { for_line: lineEl.value }).then(function (res) {
+      if (res && res.status && res.status !== 'success' && res.status !== 'ok') {
+        stationEl.innerHTML = '<option value="">載入失敗</option>';
+        Smt.el('stationInfo').textContent = res.message || '站點載入失敗';
+        return;
+      }
+      var list = res.backfill || res.stations
+        || (res.data && (res.data.backfill || res.data.stations))
+        || [];
+      if (!Array.isArray(list) || !list.length) {
+        stationEl.innerHTML = '<option value="">（無站點設定）</option>';
+        Smt.el('stationInfo').textContent = '查無站點主檔，請先維護 smt_stations。';
+        return;
+      }
+      list = list.filter(function (item) {
+        var active = item.is_active === undefined || Number(item.is_active) === 1;
+        return active && Number(item.is_first_station) !== 1 && Number(item.is_final_station) !== 1;
+      });
+      if (!list.length) {
+        stationEl.innerHTML = '<option value="">（無中間站點）</option>';
+        Smt.el('stationInfo').textContent = '此產線沒有可過站的中間站點（已排除首站與最終站）。';
+        return;
+      }
+      stationEl.innerHTML = list.map(function (item) {
+        var key = stationKey(item);
+        var label = key + '　' + stationName(item);
+        return '<option value="' + Smt.esc(key) + '">' + Smt.esc(label) + '</option>';
+      }).join('');
+      var lock = stationEl.dataset.lock;
+      if (lock) {
+        stationEl.value = lock;
+        if (stationEl.value) {
+          applyLockState(true, { line: lineEl.value, station: stationEl.value });
+        } else {
+          applyLockState(false);
+        }
+      } else {
+        applyLockState(false);
+      }
+      showStationInfo();
+    }).catch(function (err) {
+      stationEl.innerHTML = '<option value="">載入失敗</option>';
+      Smt.el('stationInfo').textContent = Smt.errText(err);
+    }).finally(function () {
+      lineEl.disabled = stationLocked;
+    });
+  }
+
+  function showStationInfo() {
+    var key = stationEl.value;
+    if (!key) { Smt.el('stationInfo').textContent = ''; return; }
+    var opt = stationEl.options[stationEl.selectedIndex];
+    Smt.el('stationInfo').innerHTML = '<i class="bi bi-geo-alt me-1"></i>' +
+      Smt.esc(opt ? opt.textContent : key) +
+      '　<span class="text-muted">站點代號：' + Smt.esc(key) + '</span>';
+  }
+
+  function setResult(kind, title, detail) {
+    var cls = kind === 'ok' ? 'smt-ok' : kind === 'dup' ? 'smt-dup' : kind === 'warn' ? 'smt-warn' : kind === 'fail' ? 'smt-fail' : 'smt-idle';
+    Smt.el('result').innerHTML =
+      '<div class="smt-result ' + cls + '">' +
+        '<div class="smt-result-title">' + Smt.esc(title) + '</div>' +
+        '<div class="mt-2 smt-result-code">' + Smt.esc(detail || '') + '</div>' +
+      '</div>';
+  }
+
+  function updateHistoryStats(data) {
+    if (!data) { return; }
+    function value(v) { return (v === undefined || v === null || v === '') ? '—' : v; }
+    Smt.el('statToday').textContent = value(data.today_output);
+    Smt.el('statTotal').textContent = value(data.total_output);
+    Smt.el('statTarget').textContent = value(data.target);
+    var context = [];
+    if (data.work_order) { context.push('工令 ' + data.work_order); }
+    if (data.for_line) { context.push(data.for_line); }
+    if (data.pcb_side) { context.push(data.pcb_side + ' 面'); }
+    if (data.station) { context.push(data.station); }
+    Smt.el('statContext').textContent = context.join('　');
+  }
+
+  function updateMonitorLink(data) {
+    var link = Smt.el('monitorLink');
+    if (!link) { return; }
+    var params = [];
+    if (data && data.work_order) { params.push('work_order=' + encodeURIComponent(data.work_order)); }
+    if (data && data.for_line) { params.push('for_line=' + encodeURIComponent(data.for_line)); }
+    if (data && data.pcb_side) { params.push('pcb_side=' + encodeURIComponent(data.pcb_side)); }
+    link.href = 'smt_monitor.html' + (params.length ? '?' + params.join('&') : '');
+  }
+
+  function barcodeInHistory(barcode) {
+    return history.some(function (item) { return String(item.barcode) === String(barcode); });
+  }
+
+  function renderLastPass(info) {
+    if (!info) { return; }
+    Smt.el('lastPassAt').textContent = info.time || '';
+    var stationLabel = info.station_name || info.station || '—';
+    var stationKeyLine = (info.station_name && info.station && info.station_name !== info.station)
+      ? '<div class="smt-mono text-muted" style="font-size:.75rem">' + Smt.esc(info.station) + '</div>'
+      : '';
+    Smt.el('lastPassInfo').innerHTML =
+      '<div class="row g-2 small">' +
+        '<div class="col-6"><div class="text-muted">工令</div><div class="fw-bold smt-mono">' + Smt.esc(info.work_order || '—') + '</div></div>' +
+        '<div class="col-3"><div class="text-muted">線別</div><div class="fw-bold">' + Smt.esc(info.for_line || '—') + '</div></div>' +
+        '<div class="col-3"><div class="text-muted">面別</div><div>' + Smt.sideBadge(info.pcb_side) + '</div></div>' +
+        '<div class="col-6"><div class="text-muted">站點</div><div class="fw-bold">' + Smt.esc(stationLabel) + '</div>' + stationKeyLine + '</div>' +
+        '<div class="col-3"><div class="text-muted">Panel</div><div class="smt-mono">' + Smt.esc(info.panel_id) + '</div></div>' +
+        '<div class="col-3"><div class="text-muted">方向</div><div>' + Smt.esc(info.direction || '—') + '</div></div>' +
+        '<div class="col-12"><div class="text-muted">條碼</div><div class="smt-mono" style="word-break:break-all">' + Smt.esc(info.barcode || '—') + '</div></div>' +
+      '</div>';
+  }
+
+  function destroyStationChart() {
+    if (stationChart) { stationChart.destroy(); stationChart = null; }
+  }
+
+  function formatChartDate(value) {
+    var s = String(value || '');
+    return s.length >= 10 ? s.slice(5).replace('-', '/') : s;
+  }
+
+  function renderStationChart(data, currentStation) {
+    var host = Smt.el('stationOutput');
+    if (!host) { return; }
+    var stations = (data && data.stations) || [];
+    var station = null;
+    for (var i = 0; i < stations.length; i++) {
+      if (currentStation && stations[i].station_key === currentStation) { station = stations[i]; break; }
+    }
+    if (!station && stations.length === 1) { station = stations[0]; }
+    destroyStationChart();
+    if (!station) {
+      host.innerHTML = '<div class="text-muted small text-center py-5">查無此站別產出</div>';
+      return;
+    }
+    if (!window.Chart) {
+      host.innerHTML = '<div class="text-muted small text-center py-5">Chart.js 未載入</div>';
+      return;
+    }
+
+    var labels = [];
+    var values = [];
+    var daily = station.daily || [];
+    if (daily.length) {
+      daily.forEach(function (item) {
+        labels.push(formatChartDate(item.date));
+        values.push(Number(item.count || 0));
+      });
+    } else {
+      labels.push(station.station_name || station.station_key);
+      values.push(Number(station.total_output || 0));
+    }
+
+    host.innerHTML = '<canvas id="stationChart"></canvas>';
+    stationChart = new window.Chart(Smt.el('stationChart'), {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [
+          { label: '每日產出', data: values, backgroundColor: 'rgba(13,110,253,.75)', borderRadius: 4 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: 'bottom' } },
+        scales: {
+          x: { ticks: { autoSkip: true, maxRotation: 45, minRotation: 0 } },
+          y: { beginAtZero: true, ticks: { precision: 0 } }
+        }
+      }
+    });
+  }
+
+  function loadStationOutput(info) {
+    var host = Smt.el('stationOutput');
+    if (!host || !info || !info.work_order || !info.for_line || !info.pcb_side) { return; }
+    destroyStationChart();
+    host.innerHTML = '<div class="text-muted small text-center py-5">' +
+      '<span class="spinner-border spinner-border-sm me-1"></span>載入站別產出...</div>';
+    Smt.apiGet('smt_monitor_station.php', {
+      work_order: info.work_order,
+      for_line: info.for_line,
+      pcb_side: info.pcb_side
+    }).then(function (res) {
+      if (res && res.status && res.status !== 'success' && res.status !== 'ok') {
+        destroyStationChart();
+        host.innerHTML = '<div class="text-muted small text-center py-5">' + Smt.esc(res.message || '站別產出查詢失敗') + '</div>';
+        return;
+      }
+      renderStationChart(Smt.monitorData(res), info.station);
+    }).catch(function (err) {
+      destroyStationChart();
+      host.innerHTML = '<div class="text-muted small text-center py-5">' + Smt.esc(Smt.errText(err)) + '</div>';
+    });
+  }
+
+  function showLastPass(res, barcode, dirText, fallbackSide) {
+    var info = {
+      work_order: res.work_order || '',
+      for_line: res.for_line || '',
+      pcb_side: res.pcb_side || fallbackSide || '',
+      station: res.station || '',
+      station_name: res.station_name || '',
+      panel_id: res.panel_id !== undefined ? res.panel_id : '—',
+      barcode: barcode,
+      direction: dirText || '',
+      time: res.event_time ? Smt.fmtTime(res.event_time) : new Date().toLocaleTimeString('zh-TW', { hour12: false })
+    };
+    renderLastPass(info);
+    loadStationOutput(info);
+  }
+
+  // ---------- COM 狀態 ----------
+  function setComStatus(data) {
+    comStatus = data || null;
+    var wrap = Smt.el('comStatus');
+    if (!wrap) { return; }
+    var ports = (data && data.ports) || [];
+    var enabled = !!(data && data.enabled);
+    if (!enabled) {
+      wrap.innerHTML = 'COM：<span class="text-muted">未啟用</span>';
+    } else if (!ports.length) {
+      wrap.innerHTML = 'COM：<span class="text-warning">未設定 Port</span>';
+    } else {
+      wrap.innerHTML = 'COM ' + ports.map(function (p) {
+        var on = !!p.connected;
+        var label = (p.direction ? p.direction + ' ' : '') + (p.port || '');
+        return '<span class="smt-status-dot' + (on ? ' on' : '') + '"></span> ' + Smt.esc(label);
+      }).join('　');
+    }
+    updateScannerHint();
+  }
+
+  function updateScannerHint() {
+    var hint = Smt.el('scannerConnHint');
+    if (!hint) { return; }
+    if (!conn.system) {
+      hint.className = 'smt-hint mt-1 text-warning';
+      hint.innerHTML = '<i class="bi bi-hdd-network me-1"></i>等待 COM 服務連線：' + Smt.esc(COM_URL);
+      return;
+    }
+    var ports = (comStatus && comStatus.ports) || [];
+    if (!comStatus || !comStatus.enabled) {
+      hint.className = 'smt-hint mt-1 text-warning';
+      hint.innerHTML = '<i class="bi bi-usb-serial me-1"></i>尚未啟用 COM，請按右上角「COM 設定」。';
+      return;
+    }
+    if (!ports.length) {
+      hint.className = 'smt-hint mt-1 text-warning';
+      hint.innerHTML = '<i class="bi bi-usb-serial me-1"></i>尚未設定 COM Port，請按右上角「COM 設定」。';
+      return;
+    }
+    if (!comStatus.any_connected) {
+      hint.className = 'smt-hint mt-1 text-warning';
+      hint.innerHTML = '<i class="bi bi-upc-scan me-1"></i>等待 COM 條碼機連線...';
+      return;
+    }
+    hint.className = 'smt-hint mt-1 text-success';
+    hint.innerHTML = '<i class="bi bi-check-circle me-1"></i>COM 條碼機已連線，請掃描條碼。';
+  }
+
+  function setSystemStatus(connected) {
+    conn.system = !!connected;
+    var badge = Smt.el('sysStatus');
+    badge.textContent = connected ? '系統已連線' : '系統連線中...';
+    badge.className = 'badge ' + (connected ? 'text-bg-success' : 'text-bg-secondary');
+    if (!connected) { setComStatus(null); }
+    updateScannerHint();
+  }
+
+  function scanLabel(meta) {
+    if (!meta) { return ''; }
+    if (meta.direction) {
+      return meta.direction + (meta.port ? '（' + meta.port + '）' : '');
+    }
+    return meta.port || '';
+  }
+
+  function handleSocketScan(raw, meta) {
+    var code = String(raw == null ? '' : raw).trim();
+    if (!code) { return; }
+    if (submitting) { return; }
+    var dirText = scanLabel(meta);
+    scanDisplay.textContent = dirText ? (code + '　' + dirText) : code;
+    scanDisplay.classList.remove('text-muted');
+    scanDisplay.classList.add('text-dark');
+    submitScan(code, meta);
+  }
+
+  function initSocket() {
+    if (typeof window.io !== 'function') {
+      setSystemStatus(false);
+      Smt.el('scannerConnHint').textContent = 'Socket.IO 未載入（請確認 ../js/socket.io.min.js）';
+      return;
+    }
+    try {
+      socket = window.io(COM_URL, { reconnection: true });
+    } catch (e) {
+      setSystemStatus(false);
+      return;
+    }
+    socket.on('connect', function () { setSystemStatus(true); });
+    socket.on('disconnect', function () { setSystemStatus(false); });
+    socket.on('connect_error', function () { setSystemStatus(false); });
+    socket.on('com_status', function (data) { setComStatus(data); });
+    socket.on('scanned_barcode', function (data) {
+      var code = data && data.code !== undefined ? data.code : data;
+      var meta = (data && typeof data === 'object') ? {
+        source: data.source || '',
+        port: data.port || '',
+        direction: data.direction || ''
+      } : {};
+      handleSocketScan(code, meta);
+    });
+  }
+
+  // ---------- 過站 ----------
+  function renderHistory() {
+    if (!history.length) {
+      Smt.el('history').innerHTML = '<div class="p-4 text-muted text-center">尚無紀錄</div>';
+      return;
+    }
+    Smt.el('history').innerHTML = Smt.table([
+      { key: 'time', label: '時間', render: function (r) { return Smt.esc(r.time); } },
+      { key: 'barcode', label: '條碼', render: function (r) { return '<span class="smt-mono">' + Smt.esc(r.barcode) + '</span>'; } },
+      { key: 'direction', label: '方向', render: function (r) { return Smt.esc(r.direction || '—'); } },
+      { key: 'side', label: '面別', render: function (r) { return Smt.sideBadge(r.side); } },
+      { key: 'panel', label: 'Panel', render: function (r) { return Smt.esc(r.panel); } },
+      { key: 'status', label: '結果', render: function (r) { return r.ok ? '<span class="badge text-bg-success">PASS</span>' : '<span class="badge text-bg-danger">' + Smt.esc(r.status || 'FAIL') + '</span>'; } }
+    ], history, { compact: true });
+  }
+
+  function submitScan(barcode, meta) {
+    barcode = String(barcode || '').trim();
+    meta = meta || {};
+    var dirText = scanLabel(meta);
+    var station = stationEl.value;
+    var side = sideEl.value;
+    var operatorId = operatorEl.value.trim();
+    if (!barcode) { return; }
+    if (!station) { Smt.toast('請先選擇站點', 'warning'); stationEl.focus(); return; }
+    if (!operatorId) { Smt.toast('請輸入工號', 'warning'); operatorEl.focus(); return; }
+    var now = Date.now();
+    if (barcode === lastScan.code && now - lastScan.at < 1500) {
+      return;
+    }
+    lastScan = { code: barcode, at: now };
+    Smt.setOperator(operatorId);
+    var payload = {
+      station: station,
+      barcode: barcode,
+      for_line: lineEl.value,
+      operator_id: operatorId,
+      source: 'SCAN_GUN'
+    };
+    if (side) { payload.pcb_side = side; }
+    submitting = true;
+    setResult('idle', '處理中...', barcode);
+    Smt.apiPost('smt_station_pass.php', payload).then(function (res) {
+      if (res && (res.status === 'success' || res.status === 'ok')) {
+        var sideText = res.pcb_side || side || '—';
+        var sourceText = res.side_source ? '（' + res.side_source + '）' : '';
+        var passedText = (res.pcb_passed !== undefined ? res.pcb_passed : '—') + ' / ' +
+          (res.pcb_total !== undefined ? res.pcb_total : '—');
+        var duplicate = res.first_pass === false;
+        var detail = (res.station || station) + '　' + sideText + ' 面' + sourceText +
+          (dirText ? '　' + dirText : '') +
+          '　Panel ' + (res.panel_id !== undefined ? res.panel_id : '—') +
+          '　' + passedText + ' 片';
+        setResult(duplicate ? 'dup' : 'ok', duplicate ? 'Panel 已過站' : '過站成功', detail);
+        if (!barcodeInHistory(barcode)) {
+          history.unshift({
+            time: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+            barcode: barcode,
+            direction: dirText || '—',
+            side: sideText,
+            panel: res.panel_id !== undefined ? res.panel_id : '—',
+            ok: true
+          });
+        }
+        updateHistoryStats(res);
+        updateMonitorLink(res);
+        showLastPass(res, barcode, dirText, side);
+        Smt.el('debug').innerHTML = Smt.raw(res);
+        if (duplicate) { Smt.toast('此 Panel 本站已過站，未重複新增', 'warning'); }
+        if (res.reflow_incremented) { Smt.toast('已累計治具過爐次數', 'success'); }
+      } else {
+        var message = (res && res.message) || '過站失敗';
+        setResult('fail', '過站失敗', message);
+        if (!barcodeInHistory(barcode)) {
+          history.unshift({
+            time: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+            barcode: barcode,
+            direction: dirText || '—',
+            side: res.pcb_side || side || '—',
+            panel: res.panel_id !== undefined ? res.panel_id : '—',
+            ok: false,
+            status: message
+          });
+        }
+        Smt.el('debug').innerHTML = Smt.raw(res);
+        Smt.toast(message, 'danger');
+      }
+      renderHistory();
+    }).catch(function (err) {
+      var message = Smt.errText(err);
+      setResult('fail', '過站失敗', message);
+      if (!barcodeInHistory(barcode)) {
+        history.unshift({
+          time: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+          barcode: barcode,
+          direction: dirText || '—',
+          side: side || '—',
+          panel: '—',
+          ok: false,
+          status: err.code || 'ERROR'
+        });
+      }
+      renderHistory();
+      Smt.el('debug').innerHTML = Smt.raw({ code: err.code, message: err.message, data: err.data || null });
+      Smt.toast(message, 'danger');
+    }).finally(function () {
+      submitting = false;
+    });
+  }
+
+  // ---------- COM 設定視窗 ----------
+  function getModal() {
+    if (!comModal) {
+      comModal = new window.bootstrap.Modal(Smt.el('comConfigModal'));
+    }
+    return comModal;
+  }
+
+  function fillPortSelect(select, available, selected) {
+    var options = ['<option value="">（不使用）</option>'];
+    var seen = {};
+    (available || []).forEach(function (p) {
+      seen[p.device] = true;
+      var label = p.device + (p.description ? '　' + p.description : '');
+      options.push('<option value="' + Smt.esc(p.device) + '">' + Smt.esc(label) + '</option>');
+    });
+    if (selected && !seen[selected]) {
+      options.push('<option value="' + Smt.esc(selected) + '">' + Smt.esc(selected) + '</option>');
+    }
+    select.innerHTML = options.join('');
+    select.value = selected || '';
+  }
+
+  function renderAvailable(available, serialAvailable) {
+    var info = Smt.el('cfgAvailable');
+    if (!serialAvailable) {
+      info.className = 'smt-hint mt-3 text-danger';
+      info.textContent = '此電腦未安裝 pyserial，無法使用 COM Port。';
+      return;
+    }
+    if (!available || !available.length) {
+      info.className = 'smt-hint mt-3 text-warning';
+      info.textContent = '查無可用 COM Port，請確認掃描槍已連接後按「重新整理 Port」。';
+      return;
+    }
+    info.className = 'smt-hint mt-3 text-muted';
+    info.textContent = '可用 Port：' + available.map(function (p) {
+      return p.device + (p.description ? '(' + p.description + ')' : '');
+    }).join('、');
+  }
+
+  function populateConfig(res) {
+    var cfg = (res && res.config) || {};
+    var available = (res && res.available_ports) || [];
+    var ports = cfg.ports || [];
+    var up = ports[0] || {};
+    var down = ports[1] || {};
+    Smt.el('cfgEnabled').checked = !!cfg.enabled;
+    Smt.el('cfgBaud').value = cfg.baudrate || 115200;
+    Smt.el('cfgDedup').value = (cfg.dedup_ms !== undefined && cfg.dedup_ms !== null) ? cfg.dedup_ms : 1000;
+    fillPortSelect(Smt.el('cfgPortUp'), available, up.port || '');
+    fillPortSelect(Smt.el('cfgPortDown'), available, down.port || '');
+    Smt.el('cfgLabelUp').value = up.direction || '上掃';
+    Smt.el('cfgLabelDown').value = down.direction || '下掃';
+    Smt.el('cfgPath').textContent = '設定檔：' + ((res && res.config_path) || '—');
+    renderAvailable(available, !!(res && res.serial_available));
+  }
+
+  function openConfig() {
+    if (!window.bootstrap) { Smt.toast('Bootstrap 未載入', 'danger'); return; }
+    comGet('/api/config').then(function (res) {
+      populateConfig(res);
+      getModal().show();
+    }).catch(function (err) {
+      Smt.toast('無法連線 COM 服務（' + COM_URL + '）：' + Smt.errText(err), 'danger');
+    });
+  }
+
+  function refreshPorts() {
+    comGet('/api/config').then(function (res) {
+      var available = res.available_ports || [];
+      var upVal = Smt.el('cfgPortUp').value;
+      var downVal = Smt.el('cfgPortDown').value;
+      fillPortSelect(Smt.el('cfgPortUp'), available, upVal);
+      fillPortSelect(Smt.el('cfgPortDown'), available, downVal);
+      renderAvailable(available, !!res.serial_available);
+      Smt.el('cfgPath').textContent = '設定檔：' + (res.config_path || '—');
+      Smt.toast('已重新整理可用 Port', 'success');
+    }).catch(function (err) {
+      Smt.toast('無法連線 COM 服務：' + Smt.errText(err), 'danger');
+    });
+  }
+
+  function saveConfig() {
+    var up = Smt.el('cfgPortUp').value;
+    var down = Smt.el('cfgPortDown').value;
+    if (up && down && up === down) {
+      Smt.toast('上掃與下掃不可選同一個 COM Port', 'warning');
+      return;
+    }
+    var ports = [];
+    if (up) {
+      ports.push({ port: up, direction: Smt.el('cfgLabelUp').value.trim() || '上掃' });
+    }
+    if (down) {
+      ports.push({ port: down, direction: Smt.el('cfgLabelDown').value.trim() || '下掃' });
+    }
+    var dedup = Number(Smt.el('cfgDedup').value);
+    if (isNaN(dedup) || dedup < 0) { dedup = 1000; }
+    var body = {
+      enabled: Smt.el('cfgEnabled').checked,
+      baudrate: Number(Smt.el('cfgBaud').value) || 115200,
+      dedup_ms: dedup,
+      ports: ports
+    };
+    var btn = Smt.el('cfgSave');
+    btn.disabled = true;
+    comPost('/api/config', body).then(function (res) {
+      populateConfig(res);
+      setComStatus({
+        enabled: res.config && res.config.enabled,
+        ports: res.runtime || [],
+        any_connected: false,
+        config_path: res.config_path
+      });
+      getModal().hide();
+      Smt.toast('COM 設定已儲存並套用', 'success');
+    }).catch(function (err) {
+      Smt.toast('儲存失敗：' + Smt.errText(err), 'danger');
+    }).finally(function () {
+      btn.disabled = false;
+    });
+  }
+
+  // ---------- 鍵盤輸入（測試用） ----------
+  function submitKeyboardBarcode() {
+    var code = keyboardEl.value.trim();
+    if (!code) { keyboardEl.focus(); return; }
+    if (submitting) { Smt.toast('上一筆處理中，請稍候', 'warning'); keyboardEl.focus(); return; }
+    scanDisplay.textContent = code + '　鍵盤';
+    scanDisplay.classList.remove('text-muted');
+    scanDisplay.classList.add('text-dark');
+    keyboardEl.value = '';
+    keyboardEl.focus();
+    lastScan = { code: '', at: 0 };
+    submitScan(code, { direction: '鍵盤' });
+  }
+
+  // ---------- 事件綁定 ----------
+  lineEl.addEventListener('change', loadStations);
+  stationEl.addEventListener('change', showStationInfo);
+  lockBtn.addEventListener('click', function () {
+    if (stationLocked) {
+      applyLockState(false);
+      showStationInfo();
+      Smt.toast('已解除站點鎖定', 'success');
+      return;
+    }
+    if (!stationEl.value) {
+      Smt.toast('請先選擇站點', 'warning');
+      stationEl.focus();
+      return;
+    }
+    applyLockState(true, { line: lineEl.value, station: stationEl.value });
+    showStationInfo();
+    Smt.toast('已鎖定站點 ' + stationEl.value, 'success');
+  });
+  Smt.el('clearHistory').addEventListener('click', function () {
+    history = [];
+    renderHistory();
+  });
+  Smt.el('openConfigBtn').addEventListener('click', openConfig);
+  Smt.el('cfgRefresh').addEventListener('click', refreshPorts);
+  Smt.el('cfgSave').addEventListener('click', saveConfig);
+  keyboardEl.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submitKeyboardBarcode();
+    }
+  });
+  Smt.el('keyboardSubmit').addEventListener('click', submitKeyboardBarcode);
+
+  renderHistory();
+  updateScannerHint();
+  initSocket();
+  loadStations();
+  operatorEl.focus();
+};
+Smt.start();
+</script>
+</body>
+</html>
