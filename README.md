@@ -1,8 +1,10 @@
-# SMT Data Collector — 使用手冊（2.13.0）
+# SMT Data Collector — 使用手冊（2.13.1）
 
 Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、COM 與 USB HID 掃描設備。主畫面以**每筆條碼、設備來源及資料狀態**呈現，依使用者設定顯示正式或測試模式。資料先存本機 SQLite，可依設定經 HTTPS 或 MQTT 同步。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
 
-> **2.13.0 可同時送 SODA 和 MES。** 更新 NAS 過站頁後，在「設定 → 掃描與傳送設定」勾選「MES 網頁」和「SODA（MQTT）」。SODA 立即收碼，MES 預覽不過站。正式過站首次選線別與站點，輸入工號按 Enter，看到「正式過站中」再掃碼。切換分頁保留同一次連線的工號與鎖定，背景掃碼不補過站。詳見 [SMT 整合說明](docs/SMT_INTEGRATION.md)。
+> **2.13.1 在 MES 工作視窗直接顯示掃描清單。** 可搜尋條碼、查看每筆 SODA 收件狀態及複製完整條碼。點選舊紀錄只會暫停清單跟隨，按「回到最新」恢復。
+>
+> 在「設定 → 掃描與傳送設定」勾選「MES 網頁」和「SODA（MQTT）」即可雙送。SODA 立即收碼，MES 預覽不過站。正式過站首次選線別與站點，輸入工號按 Enter，看到「正式過站中」再掃碼。切換分頁保留同一次連線的工號與鎖定，背景掃碼不補過站。詳見 [SMT 整合說明](docs/SMT_INTEGRATION.md)。
 >
 > 穩定版站點可選「啟動前提示更新」，開工前決定是否更新。詳見 [Gitea 更新設定](docs/GITEA_UPDATES.md)。
 >

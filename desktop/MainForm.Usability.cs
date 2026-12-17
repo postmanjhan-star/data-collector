@@ -102,6 +102,7 @@ internal sealed partial class MainForm
         UnifiedDeviceDialog.SelfTest();
         CollectorEnvironment.SelfTest();
         RunScanViewSelfTest();
+        StationSessionDialog.CheckScanList();
         using var form = new MainForm(false, layoutTest: true);
         try
         {

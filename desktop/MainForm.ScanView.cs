@@ -18,18 +18,47 @@ internal sealed partial class MainForm
         Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1,
         GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty
     };
-    private readonly DataGridView _scanGrid = new()
+    private readonly DataGridView _scanGrid = CreateScanGrid();
+
+    internal static DataGridView CreateScanGrid()
     {
-        Name = "RecentScans", AccessibleName = "最近掃描條碼清單", Dock = DockStyle.Fill,
-        ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
-        AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false,
-        SelectionMode = DataGridViewSelectionMode.FullRowSelect, BorderStyle = BorderStyle.None,
-        BackgroundColor = Color.White, AutoGenerateColumns = false,
-        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
-        EnableHeadersVisualStyles = false, ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText,
-        Margin = Padding.Empty
-    };
+        var grid = new DataGridView
+        {
+            Name = "RecentScans", AccessibleName = "最近掃描條碼清單", Dock = DockStyle.Fill,
+            ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false, RowHeadersVisible = false, MultiSelect = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect, BorderStyle = BorderStyle.None,
+            BackgroundColor = Color.White, AutoGenerateColumns = false,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+            EnableHeadersVisualStyles = false, ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText,
+            Margin = Padding.Empty
+        };
+        grid.DefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 10);
+        grid.DefaultCellStyle.ForeColor = InkModern;
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(219, 239, 238);
+        grid.DefaultCellStyle.SelectionForeColor = InkModern;
+        grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(247, 250, 250);
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(225, 235, 236);
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = InkModern;
+        grid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold);
+        grid.ColumnHeadersHeight = 34;
+        grid.RowTemplate.Height = 33;
+        foreach (var (name, text, weight, minimum) in new[]
+        {
+            ("Time", "時間", 15f, 100), ("Source", "來源", 20f, 130),
+            ("Barcode", "條碼 Barcode", 39f, 170), ("Result", "掃描結果", 12f, 82),
+            ("Delivery", "資料狀態", 27f, 180)
+        })
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = name, HeaderText = text, FillWeight = weight, MinimumWidth = minimum,
+                SortMode = DataGridViewColumnSortMode.NotSortable
+            });
+        grid.Columns["Barcode"]!.DefaultCellStyle.Font = new Font("Consolas", 11, FontStyle.Bold);
+        return grid;
+    }
+
     private readonly TextBox _barcodeSearch = new() { Dock = DockStyle.Fill, PlaceholderText = "搜尋條碼（最近 200 筆）", AccessibleName = "搜尋條碼" };
     private readonly ComboBox _scanSource = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "篩選掃描來源" };
     private readonly CheckBox _followScans = new() { Text = "跟隨最新", Checked = true, Dock = DockStyle.Fill, AutoSize = false, AccessibleName = "自動跟隨最新條碼" };
@@ -135,28 +164,6 @@ internal sealed partial class MainForm
         _scanScope.Name = "ScanScope";
         _scanLayout.Controls.Add(_scanScope, 0, 3);
 
-        _scanGrid.DefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 10);
-        _scanGrid.DefaultCellStyle.ForeColor = InkModern;
-        _scanGrid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(219, 239, 238);
-        _scanGrid.DefaultCellStyle.SelectionForeColor = InkModern;
-        _scanGrid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(247, 250, 250);
-        _scanGrid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(225, 235, 236);
-        _scanGrid.ColumnHeadersDefaultCellStyle.ForeColor = InkModern;
-        _scanGrid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold);
-        _scanGrid.ColumnHeadersHeight = 34;
-        _scanGrid.RowTemplate.Height = 33;
-        foreach (var (name, text, weight, minimum) in new[]
-        {
-            ("Time", "時間", 15f, 100), ("Source", "來源", 20f, 130),
-            ("Barcode", "條碼 Barcode", 39f, 170), ("Result", "掃描結果", 12f, 82),
-            ("Delivery", "資料狀態", 27f, 180)
-        })
-            _scanGrid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = name, HeaderText = text, FillWeight = weight, MinimumWidth = minimum,
-                SortMode = DataGridViewColumnSortMode.NotSortable
-            });
-        _scanGrid.Columns["Barcode"]!.DefaultCellStyle.Font = new Font("Consolas", 11, FontStyle.Bold);
         _scanGrid.CellMouseDown += (_, e) => { if (e.RowIndex >= 0) PauseScanDisplay(); };
         _scanGrid.MouseWheel += (_, _) => PauseScanDisplay();
         _scanGrid.Scroll += (_, e) => { if (!_renderingScans && e.ScrollOrientation == ScrollOrientation.VerticalScroll) PauseScanDisplay(); };

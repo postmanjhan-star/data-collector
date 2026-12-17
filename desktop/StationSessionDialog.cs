@@ -25,7 +25,7 @@ internal sealed record UsbStation(string Url, string Id, string? Endpoint, strin
     }
 }
 
-internal sealed class StationSessionDialog : Form
+internal sealed partial class StationSessionDialog : Form
 {
     private readonly ScanStore? _store;
     private readonly StationInputs? _inputs;
@@ -33,6 +33,8 @@ internal sealed class StationSessionDialog : Form
     private bool _autoOpen;
     private readonly bool _production;
     private readonly SmtStationServer _server;
+    private readonly StationScanList _scans;
+    private readonly string _previewSource;
     private readonly CancellationTokenSource _stop = new();
     private readonly TextBox _barcode = new() { Dock = DockStyle.Fill, PlaceholderText = "點此，再掃描一筆測試條碼" };
     private readonly Label _status = new() { Dock = DockStyle.Fill, Text = "正在啟動本機預覽…" };
@@ -66,34 +68,52 @@ internal sealed class StationSessionDialog : Form
         Font = new Font("Microsoft JhengHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(640, 312);
-        MinimumSize = new Size(630, 360);
+        BackColor = Color.FromArgb(237, 242, 243);
+        ClientSize = new Size(980, 590);
+        MinimumSize = new Size(820, inputs == null ? 540 : 502);
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
-            Padding = new Padding(18), AutoScroll = true };
+            Padding = new Padding(14, 8, 14, 6) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (int h in new[] { 38, 66, 48, 56, 68 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
-        grid.Controls.Add(_status, 0, 0);
-        grid.Controls.Add(new Label { Dock = DockStyle.Fill, Text = inputs != null ?
-            (production ? "首次設定線別與站點，輸入工號按 Enter。看到「正式過站中」再掃碼。" : "請直接用掃描器測試，並在網頁查看條碼與方向。") +
-                "\n請保持此視窗開啟，任一已啟用的掃描器連線即可使用。" : production ?
-            "USB · 2D BarCode Scanner。請保持此視窗開啟。\n首次設定線別與站點，輸入工號按 Enter。看到「正式過站中」再掃碼。" : selected != null ?
-            "本次使用 2D BarCode Scanner（27DD / 0104）。原綁定不變。\n連線後直接掃描測試條碼，結果將顯示在 NAS 網頁。" :
-            "僅接收下方輸入框的文字，不辨識實體鍵盤來源。\n掃描後按 Enter 或「傳送預覽」，結果會顯示在 NAS 網頁。" }, 0, 1);
+        foreach (int h in new[] { 46, 34, inputs == null ? 38 : 0 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, inputs == null ? 100 : 44));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, inputs == null ? 0 : 56));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _status.TextAlign = ContentAlignment.MiddleLeft;
+        _status.Font = new Font(Font, FontStyle.Bold);
+        _status.AutoEllipsis = true;
+        header.Controls.Add(_status, 0, 0);
+        grid.Controls.Add(header, 0, 0);
+        grid.Controls.Add(new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
+            Text = production ? "請保持此視窗開啟。在網頁輸入工號按 Enter，看到「正式過站中」再掃碼。" :
+                inputs == null && selected == null ? "輸入條碼後按 Enter 或「傳送預覽」。不寫入 MES。" :
+                "MES 預覽不過站。請用掃描器測試，在網頁核對條碼與方向。" }, 0, 1);
         if (inputs == null) grid.Controls.Add(_barcode, 0, 2);
         else
         {
-            var devices = new Label { Dock = DockStyle.Fill, AutoEllipsis = true };
-            grid.Controls.Add(devices, 0, 2);
+            var devices = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+            header.Controls.Add(devices, 1, 0);
             void RefreshInputs() => devices.Text = string.Join("　", inputs.Config.ScannerProfiles.Select(p =>
                 (p.Transport == "serial" ? p.Host : p.Host + ":" + p.Port) +
                 (store!.StationConnected(p.DeviceId) ? " 已連線" : " 等待連線")));
             RefreshInputs();
             _timer.Tick += (_, _) => { if (!_closing) RefreshInputs(); };
         }
-        var row = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         row.Controls.AddRange(new Control[] { _send, _sample, _open });
-        grid.Controls.Add(row, 0, 3);
-        var delivery = new Label { Dock = DockStyle.Fill, ForeColor = production ? Color.Firebrick : Color.Teal, Text = production ?
+        header.Controls.Add(row, 2, 0);
+        _scans = new StationScanList(mqtt, production);
+        _previewSource = selected == null ? "手動輸入" : "USB " + usb!.Id;
+        grid.Controls.Add(_scans, 0, 3);
+        if (store != null)
+        {
+            int ticks = 0;
+            Load += (_, _) => RefreshScans();
+            _timer.Tick += (_, _) => { if (!_closing && ticks++ % 2 == 0) RefreshScans(); };
+        }
+        var delivery = new Label { Name = "DeliverySummary", Dock = DockStyle.Fill, ForeColor = Color.FromArgb(46, 70, 96), Text = production ?
             "MES 正式 · 過站結果以網頁為準，不傳送到 SODA。\n結束時請先在網頁暫停過站，再關閉此視窗。" :
             "僅供測試。不保留條碼、不發送 MQTT 或寫入 MES。\n關閉此視窗即可釋放 3010，回到主程式啟動收集。" };
         grid.Controls.Add(delivery, 0, 4);
@@ -110,15 +130,14 @@ internal sealed class StationSessionDialog : Form
                     "ready" => "SODA 已連線", "waiting_ack" => "等待 SODA 回執",
                     "retry" => "SODA 重連中", _ => "SODA 連線中"
                 };
-                delivery.Text = $"{state} · 累計確認 {counts.Delivered} 筆，待確認 {counts.Pending} 筆\n" +
-                    "MQTT 在網頁未連線時仍會收碼。MES 過站結果請看網頁。";
+                delivery.Text = DeliverySummary(state, counts);
             };
         }
         Controls.Add(grid);
         _sample.Visible = inputs == null && !production && mqtt == null;
         _send.Visible = inputs == null && selected == null;
         _send.Click += (_, _) => ShowCode(_barcode.Text.Trim());
-        _sample.Click += (_, _) => ShowCode("TEST-" + DateTime.Now.ToString("HHmmss"));
+        _sample.Click += (_, _) => ShowCode("TEST-" + DateTime.Now.ToString("HHmmss"), "範例");
         _open.Click += (_, _) => LaunchPage();
         _timer.Tick += (_, _) => UpdateLink();
         if (usb != null && selected == null) AcceptButton = _send;
@@ -153,11 +172,26 @@ internal sealed class StationSessionDialog : Form
                 }
             });
         }
-        Shown += (_, _) => StartSession();
+        Shown += StartSession;
         FormClosing += StopSession;
     }
 
-    private async void StartSession()
+    private static string DeliverySummary(string state, (long Pending, long Delivered) counts) =>
+        $"{state} · 累計確認 {counts.Delivered} 筆，待確認 {counts.Pending} 筆\n" +
+        "MQTT 在網頁未連線時仍會收碼。MES 過站結果請看網頁。";
+
+    private void RefreshScans()
+    {
+        if (_store == null) return;
+        try { _scans.RefreshFrom(_store, _server); }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            _status.Text = "清單讀取失敗，將自動重試。";
+            _connected = null;
+        }
+    }
+
+    private async void StartSession(object? sender, EventArgs e)
     {
         _worker = RunSessionAsync(_server, _inputs, _mqtt, _store, _stop.Token);
         _timer.Start();
@@ -202,7 +236,7 @@ internal sealed class StationSessionDialog : Form
         catch { _status.Text = "無法啟動瀏覽器。"; }
     }
 
-    private void ShowCode(string text)
+    private void ShowCode(string text, string? source = null)
     {
         if (!_server.Preview(text))
         {
@@ -210,6 +244,7 @@ internal sealed class StationSessionDialog : Form
             return;
         }
         _status.Text = "已送往預覽頁面 · " + DateTime.Now.ToString("HH:mm:ss");
+        _scans.Preview(text, source ?? _previewSource);
         _barcode.Text = _reader == null ? "" : text;
         _barcode.Focus();
     }

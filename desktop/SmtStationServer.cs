@@ -184,6 +184,13 @@ internal sealed class SmtStationServer
         "top" => "上掃", "bottom" => "下掃", _ => "一般"
     };
 
+    // The shared MQTT database can also contain scans from other workstations or devices.
+    internal string? ScanSource(RecentScan scan)
+    {
+        if (!_ports.TryGetValue(scan.DeviceId, out var input) || !input.Matches(scan.SourceAddress)) return null;
+        return $"{Direction(input)} · {input.Label}";
+    }
+
     private async Task StreamAsync(WebSocket ws, CancellationToken token)
     {
         async Task Send(object payload)
