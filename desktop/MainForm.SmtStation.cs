@@ -15,6 +15,24 @@ internal sealed partial class MainForm
     private bool _pendingMqttSetup;
     private UsbStation? _stationUsb;
     private IReadOnlyList<ScannerProfile>? _stationProfiles;
+    private bool _stationConfigured;
+    private IReadOnlyList<ScannerProfile>? _savedStationReaders;
+
+    // MES (including dual mode) owns the readers. MQTT-only and legacy modes
+    // use config.json. Never draw the background profile over a station session.
+    private IReadOnlyList<ScannerProfile> DisplayDevices() =>
+        _stationActive && _stationProfiles != null ? _stationProfiles :
+        _savedStationReaders ?? UnifiedDeviceModel.Read(ReadForm());
+
+    private void SelectReaders(bool configured, IReadOnlyList<ScannerProfile>? readers)
+    {
+        _stationConfigured = configured;
+        _savedStationReaders = readers;
+        _resumeBackground = false;
+        ResetScanFeed();
+        UpdateConnectionLine();
+        UpdateButtons();
+    }
     private readonly Label _stationInfo = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
         AutoEllipsis = true, ForeColor = BlueModern, BackColor = Color.White, Padding = new Padding(8, 0, 4, 0) };
 
@@ -26,8 +44,10 @@ internal sealed partial class MainForm
             var original = ReadForm();
             var saved = StationChoices.Load(original, false, true);
             if (saved.Destination == "linked") return false;
+            _stationConfigured = true;
             if (startup && !saved.ResumeOnLaunch)
             {
+                SelectReaders(true, saved.PausedReaders(original));
                 SetStatus("已暫停", Muted);
                 return true;
             }
@@ -49,7 +69,11 @@ internal sealed partial class MainForm
             else
                 RunStation(null, new StationInputs(saved, saved.Destination == "mes"), saved.MqttTestMode, saved.ScannerIds);
         }
-        catch (Exception error) { ReportError("未恢復收集，請檢查「掃描與傳送設定」", error); }
+        catch (Exception error)
+        {
+            SelectReaders(true, Array.Empty<ScannerProfile>());
+            ReportError("未恢復收集，請檢查「掃描與傳送設定」", error);
+        }
         // A failed station restore must not fall back to an unrelated collector.
         return true;
     }
@@ -82,7 +106,11 @@ internal sealed partial class MainForm
             int dedup = inputs?.Config.DedupWindowMs ?? 1500;
             bool production = inputs?.Production ?? usb!.Production;
             remember?.Invoke();
-            _offerInitialSetup = _resumeBackground = _pendingMqttSetup = false;
+            var readers = inputs?.Config.ScannerProfiles ?? new List<ScannerProfile> {
+                new() { DeviceId = usb!.Id, Role = usb.Role, Transport = "hid", Host = usb.Endpoint ?? "" }
+            };
+            SelectReaders(true, readers);
+            _offerInitialSetup = _pendingMqttSetup = false;
             if (!RequestOperator(production, mqttTestMode, out var operatorId)) return;
             _stationProduction = production;
             _store = mqtt != null ? new ScanStore(mqtt.DatabasePath, dedup, mqtt.NoReadValue) { OperatorId = operatorId }
@@ -95,9 +123,7 @@ internal sealed partial class MainForm
             _stationUsb = usb;
             _stationActive = true;
             _activeEdgeConfig = mqtt;
-            _stationProfiles = inputs?.Config.ScannerProfiles ?? new List<ScannerProfile> {
-                new() { DeviceId = usb!.Id, Role = usb.Role, Transport = "hid", Host = usb.Endpoint ?? "" }
-            };
+            _stationProfiles = readers;
             _activeDeviceIds = _stationProfiles.Select(p => p.DeviceId).ToArray();
             if (usb?.Endpoint != null)
             {
@@ -243,7 +269,7 @@ internal sealed partial class MainForm
             {
                 dialog.Remember();
                 _offerInitialSetup = false;
-                _resumeBackground = false;
+                SelectReaders(dialog.MqttOnly, null);
                 _pendingMqttSetup = dialog.MqttOnly && draft.Edge?.MqttEnabled != true;
                 if (_pendingMqttSetup)
                 {
@@ -287,6 +313,9 @@ internal sealed class SmtStationDialog : Form
     private readonly Label _usb = new() { AutoSize = true, Margin = new Padding(0, 7, 10, 0) };
     private readonly Button _save = new() { Text = "儲存設定", Size = new Size(202, 37) };
     private readonly Button _import = new() { Text = "載入 INI", AutoSize = true };
+    private readonly Button _refreshCom = new() { Text = "重新偵測 COM", AutoSize = true };
+    private readonly Button _testCom = new() { Text = "離線試掃", Name = "TestCom", AutoSize = true };
+    private HashSet<string> _ports = new(StringComparer.OrdinalIgnoreCase);
     private readonly DataGridView _grid = new()
     {
         Name = "StationDevices", Dock = DockStyle.Fill, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
@@ -321,7 +350,8 @@ internal sealed class SmtStationDialog : Form
         _original = original;
         _choices = StationChoices.Load(original, false, useSaved);
         RefreshUsb();
-        if (_endpoint != null && (!useSaved || !StationChoices.HasSaved)) _choices.Source = "USB";
+        if (_endpoint != null && (!useSaved || !StationChoices.HasSaved) &&
+            _choices.Com.Count == 0 && _original.ScannerProfiles.Count == 0) _choices.Source = "USB";
         Text = "掃描與傳送設定";
         Font = new Font("Microsoft JhengHei UI", 10);
         StartPosition = FormStartPosition.CenterParent;
@@ -381,7 +411,20 @@ internal sealed class SmtStationDialog : Form
         add.Click += (_, _) => AddRow(new(true, "", "manual", Serial ? "115200" : "55256", "lf"));
         remove.Click += (_, _) => { if (_grid.CurrentRow is { } r) _grid.Rows.Remove(r); };
         _import.Click += (_, _) => ImportIni();
-        _toolbar.Controls.AddRange(new Control[] { add, remove, _import });
+        _refreshCom.Click += (_, _) => { ReadRows(); BuildGrid(); };
+        _testCom.Click += (_, _) =>
+        {
+            try
+            {
+                ReadRows();
+                var draft = new StationChoices { Source = "COM", Com = _choices.Com };
+                var inputs = new StationInputs(draft, false, forMqtt: true);
+                using var test = new SerialCheckDialog(inputs.Config);
+                test.ShowDialog(this);
+            }
+            catch (Exception error) { MessageBox.Show(this, error.Message, "無法離線試掃"); }
+        };
+        _toolbar.Controls.AddRange(new Control[] { add, remove, _import, _refreshCom, _testCom });
         var actions = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         actions.Controls.AddRange(new Control[] { _toolbar, _usbPanel });
         Row(actions, 2);
@@ -403,6 +446,9 @@ internal sealed class SmtStationDialog : Form
         };
         _grid.CellValueChanged += (_, e) =>
         {
+            if (Serial && e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns.Contains("presence") &&
+                _grid.Columns[e.ColumnIndex].Name is "enabled" or "address")
+                ShowComState(_grid.Rows[e.RowIndex]);
             if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "connection")
                 ShowPeer(_grid.Rows[e.RowIndex]);
         };
@@ -459,13 +505,13 @@ internal sealed class SmtStationDialog : Form
         else if (_mode.Items.Count == 1) _mode.Items.Add(LiveMode);
         _usbPanel.Visible = IsUsb;
         _toolbar.Visible = _grid.Visible = !IsUsb;
-        _import.Visible = Serial;
+        _import.Visible = _refreshCom.Visible = _testCom.Visible = Serial;
         _root.RowStyles[3].Height = IsUsb ? 0 : 150;
         if (WindowState == FormWindowState.Normal) ClientSize = new Size(ClientSize.Width, IsUsb ? 462 : 612);
 
         if (!IsUsb) BuildGrid();
         _summary.Text = IsUsb ? (_endpoint == null ? "接上支援的掃描器後按「重新偵測」。多支時請按「掃碼確認 USB」。" : "已辨識，直接選擇用途即可。需要確認裝置或尾碼時，按「掃碼確認 USB」。") :
-            Serial ? "只勾選要使用的 COM 埠。單支即可運作，方向可自由搭配。埠名、鮑率和結尾皆可修改。" :
+            Serial ? "只收勾選的埠。MES 與 SODA 共用同一份清單。Windows 偵測到埠後，仍需勾選啟用。" :
             "主動連線填掃描器 IP 和連接埠。監聽則填本機 IP、監聽埠及允許連線的掃描器 IP。";
         UpdateHint();
     }
@@ -523,11 +569,16 @@ internal sealed class SmtStationDialog : Form
         if (!Serial) Column(new DataGridViewTextBoxColumn(), "peer", "掃描器 IP", 181);
         Column(new DataGridViewComboBoxColumn { Items = { "一般", "上掃", "下掃" } }, "role", "方向", 96);
         Column(new DataGridViewComboBoxColumn { Items = { "LF", "CR", "CRLF", "IDLE" } }, "framing", "結尾", 103);
+        if (Serial)
+        {
+            Column(new DataGridViewTextBoxColumn { ReadOnly = true }, "presence", "Windows 偵測", 130);
+            _ports = System.IO.Ports.SerialPort.GetPortNames().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
         var rows = Serial ? _choices.Com : _choices.Network;
         foreach (var r in rows) AddRow(r);
         if (Serial)
         {
-            foreach (var port in System.IO.Ports.SerialPort.GetPortNames().Order())
+            foreach (var port in _ports.Order())
                 if (!rows.Any(r => string.Equals(r.Address, port, StringComparison.OrdinalIgnoreCase)))
                     AddRow(new(false, port, "manual", "115200", "lf"));
         }
@@ -539,7 +590,16 @@ internal sealed class SmtStationDialog : Form
         var values = Serial ? new object[] { r.Enabled, r.Address, r.Rate, LabelFor(r.Role), r.Framing.ToUpperInvariant() } :
             new object[] { r.Enabled, r.Listen ? "監聽" : "主動連線", r.Address, r.Rate, r.Peer, LabelFor(r.Role), r.Framing.ToUpperInvariant() };
         var row = _grid.Rows[_grid.Rows.Add(values)];
-        if (!Serial) ShowPeer(row);
+        if (Serial) ShowComState(row); else ShowPeer(row);
+    }
+
+    private void ShowComState(DataGridViewRow row)
+    {
+        var status = row.Cells["presence"];
+        bool present = _ports.Contains(row.Cells["address"].Value?.ToString()?.Trim() ?? "");
+        bool enabled = row.Cells["enabled"].Value is true;
+        status.Value = present ? enabled ? "已偵測" : "未啟用" : "找不到埠";
+        status.Style.ForeColor = !present && enabled ? Color.Firebrick : enabled ? Color.Teal : Color.DimGray;
     }
 
     private static void ShowPeer(DataGridViewRow row)
@@ -688,8 +748,10 @@ internal sealed class SmtStationDialog : Form
             _choices.Url = SmtStationServer.ValidatePage(_page.Text.Trim()).AbsoluteUri;
             bool production = _mode.SelectedIndex == 1;
             var inputs = IsUsb ? null : new StationInputs(_choices, production);
+            string readers = Serial ? string.Join("、", inputs!.Config.ScannerProfiles.Select(p =>
+                $"{p.Host} ({p.BaudRate} {p.Framing.ToUpperInvariant()})")) : _shown;
             if ((production || Both) && MessageBox.Show(this,
-                $"啟動 {_shown} 掃描器，請確認已停用其他過站程式。\n" + _choices.Url +
+                $"啟動 {readers}，請確認已停用其他過站程式。\n" + _choices.Url +
                 (!production || _choices.AutoOpen ? (production || Both ? "\n下次開啟程式輸入工號後，自動收集並開啟此網頁。" : "\n下次開啟程式會自動開啟預覽網頁。") : "") +
                 (Both ? $"\nMQTT {(_choices.MqttTestMode == true ? "測試" : "正式")}環境將收到掃碼與工號，包含網頁預覽、暫停或未連線期間。" : "") +
                 (production ? "\n輸入工號按 Enter 後，前景掃碼會寫入 MES，並可能累計治具次數。" : "\nMES 僅預覽，不寫入過站紀錄。"),

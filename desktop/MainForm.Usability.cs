@@ -141,7 +141,11 @@ internal sealed partial class MainForm
                 if (stationMode.SelectedIndex != 0 || !stationMode.Text.Contains("不過站"))
                     throw new InvalidOperationException("USB must open in preview");
                 var grid = (DataGridView)station.Controls.Find("StationDevices", true).Single();
+                var probe = station.Controls.Find("TestCom", true).Single();
+                if (probe.Visible) throw new InvalidOperationException("COM test visible in USB settings");
                 stationSource.SelectedItem = "COM";
+                if (!probe.Visible || !grid.Columns["presence"]!.ReadOnly)
+                    throw new InvalidOperationException("Missing COM test or presence column");
                 stationMode.SelectedIndex = 1;
                 var autoOpen = (CheckBox)station.Controls.Find("AutoOpenMes", true).Single();
                 if (!autoOpen.Visible || !autoOpen.Checked)

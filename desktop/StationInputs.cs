@@ -47,6 +47,7 @@ internal sealed class StationChoices
             var saved = JsonSerializer.Deserialize<StationChoices>(File.ReadAllBytes(FileName)) ??
                 throw new InvalidDataException("無法讀取過站設定。");
             saved.RestoreScannerIds(options);
+            saved.AlignComRows(options);
             return saved;
         }
         var profiles = UnifiedDeviceModel.Read(options);
@@ -66,6 +67,32 @@ internal sealed class StationChoices
     }
 
     public void Save() => AtomicConfigFile.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(this));
+
+    // Route ownership follows the reader that will actually open the port. Never
+    // take the union of enabled ports from two different production settings.
+    internal void AlignComRows(CollectorOptions options)
+    {
+        var background = UnifiedDeviceModel.Read(options).Where(p => p.Transport == "serial")
+            .Select(StationRow.From).ToList();
+        bool main = Destination is "mqtt" or "linked";
+        var active = main ? background : Com;
+        var other = main ? Com : background;
+        Com = active.Concat(other.Where(row => !active.Any(a =>
+            a.Address.Trim().Equals(row.Address.Trim(), StringComparison.OrdinalIgnoreCase)))
+            .Select(row => row with { Enabled = false })).ToList();
+    }
+
+    internal IReadOnlyList<ScannerProfile>? PausedReaders(CollectorOptions options)
+    {
+        if (Destination is "mqtt" or "linked") return null;
+        if (Source == "USB")
+            return string.IsNullOrEmpty(UsbEndpoint) ? Array.Empty<ScannerProfile>() :
+                new[] { CollectorBinding.Usb(options, UsbEndpoint, UsbRole, UsbFraming, ScannerIds) };
+        var selected = new StationInputs(this, false, forMqtt: true).Config.ScannerProfiles;
+        return MqttTestMode.HasValue
+            ? CollectorBinding.ForMqtt(options, selected, false, new(ScannerIds)).ScannerProfiles
+            : selected;
+    }
 
     internal void RestoreScannerIds(CollectorOptions options)
     {

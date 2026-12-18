@@ -579,6 +579,8 @@ public static class SelfTest
     public static int Run()
     {
         var f = new BarcodeFramer("crlf");
+        if (ScannerProfilesRunner.SerialFramingHint("lf", 13) != "收到 CR，等待 LF 結尾")
+            throw new Exception("Serial ending hint failed");
         if (f.Feed(Encoding.ASCII.GetBytes("PCB001\r")).Count != 0)
             throw new Exception("CRLF split test part 1 failed");
         var frames = f.Feed(Encoding.ASCII.GetBytes("\nPCB002\r\n"));

@@ -84,6 +84,7 @@ internal static class CollectorBinding
                 row = UnifiedDeviceModel.Clone(input);
                 row.DeviceId = ResolveId(row, existing.Concat(active), history);
             }
+            row.DeviceId = row.DeviceId.Trim();
             row.Role = input.Role;
             row.Framing = input.Framing;
             if (row.Transport == "serial") row.BaudRate = input.BaudRate;

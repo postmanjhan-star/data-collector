@@ -13,6 +13,40 @@ internal static class SmtStationSelfTest
     private const string Origin = "http://station.example.invalid";
     private const string Page = Origin + "/mes/SMT/smt_station_collector.html";
 
+    private static void CheckStationReaderSelection()
+    {
+        var original = new CollectorOptions {
+            CollectorId = "station-test",
+            Edge = new EdgeOptions { PrimaryTcpEnabled = false, MqttEnabled = true, ManagedMqtt = true,
+                TestMode = true, MqttHost = "broker.example.invalid", MqttUsername = "test" },
+            ScannerProfiles = new() {
+                new() { DeviceId = " existing-3 ", Transport = "serial", Host = "COM3", Role = "bottom", BaudRate = 9600, Framing = "cr" },
+                new() { DeviceId = "existing-5", Transport = "serial", Host = "COM5", Framing = "lf" } }
+        };
+        var saved = new StationChoices { Source = "COM", Destination = "mes", MqttTestMode = true,
+            Url = Page, Com = new() { new(true, "COM3", "top", "115200", "lf"), new(true, "COM4", "manual", "115200", "crlf") } };
+        saved.RestoreScannerIds(original);
+        saved.AlignComRows(original);
+        saved.AlignComRows(original);
+        var paused = saved.PausedReaders(original)!;
+        var inputs = new StationInputs(saved, true);
+        var mqtt = CollectorBinding.ForStation(original, null, inputs, true, saved.ScannerIds);
+        static string[] Describe(IEnumerable<ScannerProfile> rows) => rows.Select(p =>
+            $"{p.DeviceId}/{p.Host}/{p.BaudRate}/{p.Framing}/{p.Role}").ToArray();
+        var readers = Describe(inputs.Config.ScannerProfiles);
+        if (saved.Com.Count != 3 || saved.Com[2].Enabled || readers.Length != 2 ||
+            readers[0] != "existing-3/COM3/115200/lf/top" || !readers[1].EndsWith("/COM4/115200/crlf/manual") ||
+            !Describe(paused).SequenceEqual(readers) || !Describe(mqtt.ScannerProfiles).SequenceEqual(readers))
+            throw new InvalidOperationException("COM display, readers and dual MQTT inventory differ");
+        saved.Destination = "mqtt";
+        saved.MqttTestMode = null;
+        saved.AlignComRows(original);
+        if (saved.Com.Count != 3 || saved.Com.Single(p => p.Address == "COM4").Enabled ||
+            !saved.Com.Where(p => p.Enabled).Select(p => p.Address).SequenceEqual(new[] { "COM3", "COM5" }) ||
+            saved.Com[0].Rate != "9600")
+            throw new InvalidOperationException("MQTT-only selection leaked station readers");
+    }
+
     private static void CheckScannerHistory()
     {
         var original = new CollectorOptions { Edge = new EdgeOptions { PrimaryTcpEnabled = false } };
@@ -46,6 +80,7 @@ internal static class SmtStationSelfTest
     public static async Task RunAsync()
     {
         CheckScannerHistory();
+        CheckStationReaderSelection();
         await CheckSources();
         var devices = SmtIniImporter.Parse("[serial]\nports=COM3:上掃,COM4:下掃\nbaudrate=115200\ndedup_ms=1000").Configuration;
         var original = new CollectorOptions { CollectorId = "SMT-TEST" };

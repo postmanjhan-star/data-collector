@@ -152,11 +152,15 @@ internal sealed partial class MainForm
         _mode.SelectedIndexChanged += (_, _) => RefreshDiscoveryAvailability();
         page.Controls.Add(compat);
         _edgeDevicesButton.Name = "EdgeDevicesAction";
-        _edgeDevicesButton.Text = "編輯收集器清單";
-        _edgeDevicesButton.Click += (_, _) => ShowUnifiedDevices();
+        _edgeDevicesButton.Text = "掃描與傳送設定";
+        _edgeDevicesButton.Click += async (_, _) => await ConfigureStationAsync();
         AddModernField(leftGrid, "USB / TCP / COM", _edgeDevicesButton);
-        _setupWizardButton.Click += (_, _) => ShowSetupWizard();
-        AddModernField(leftGrid, "快速部署", _setupWizardButton);
+        _setupWizardButton.Click += (_, _) =>
+        {
+            if (_stationConfigured) ShowDeviceMonitor();
+            else ShowSetupWizard();
+        };
+        AddModernField(leftGrid, "設備工具", _setupWizardButton);
         int summaryRow = leftGrid.RowCount++;
         leftGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         leftGrid.Controls.Add(_unifiedSummary, 0, summaryRow);
@@ -255,8 +259,9 @@ internal sealed partial class MainForm
 
     private void UpdateConnectionLine()
     {
-        var profiles = UnifiedDeviceModel.Read(ReadForm());
-        string[] lines = profiles.Select(p => $"{RoleLabel(p.Role)}  /  {EndpointLabel(p)}  /  {p.DeviceId}").ToArray();
+        var profiles = DisplayDevices();
+        string[] lines = profiles.Select(p => $"{RoleLabel(p.Role)}  /  {EndpointLabel(p)}  /  {p.DeviceId}" +
+            (p.Transport == "serial" ? $"  /  {p.BaudRate} {p.Framing.ToUpperInvariant()}" : "")).ToArray();
         if (!_unifiedSummary.Items.Cast<string>().SequenceEqual(lines))
         {
             _unifiedSummary.BeginUpdate();
@@ -267,7 +272,7 @@ internal sealed partial class MainForm
             }
             finally { _unifiedSummary.EndUpdate(); }
         }
-        UpdateScanSources(_stationProfiles ?? profiles);
+        UpdateScanSources(profiles);
         _connectionLine.Text = profiles.Count == 1 ? EndpointLabel(profiles[0]) : $"已設定 {profiles.Count} 台掃描器";
         if (_collectorCts == null)
         {

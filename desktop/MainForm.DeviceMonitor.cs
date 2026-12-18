@@ -18,11 +18,14 @@ internal sealed partial class MainForm
             AlternatingRowsDefaultCellStyle = { BackColor = Color.FromArgb(237, 242, 243) }
         };
         foreach (var (heading, width) in new[] { ("設備代號", 130), ("角色", 68), ("端點", 138), ("狀態", 104),
-            ("最後收碼（本機時間）", 170), ("總筆數", 86), ("有效", 76), ("重複", 76), ("NOREAD", 90) })
+            ("最後收碼（本機時間）", 170), ("總筆數", 86), ("有效", 76), ("重複", 76), ("NOREAD", 90),
+            ("本次串口接收", 260) })
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = heading, Width = LogicalToDeviceUnits(width),
                 SortMode = DataGridViewColumnSortMode.NotSortable });
         grid.Columns[0].Frozen = true;
-        var configured = _stationActive && _stationProfiles != null ? _stationProfiles : UnifiedDeviceModel.Read(ReadForm());
+        grid.Columns[9].DisplayIndex = 4;
+        var configured = DisplayDevices();
+        grid.Columns[9].Visible = configured.Any(p => p.Transport == "serial");
         var rows = new Dictionary<string, DataGridViewRow>(StringComparer.Ordinal);
         foreach (var device in configured)
         {
@@ -61,6 +64,8 @@ internal sealed partial class MainForm
                     row.Cells[6].Value = data?.Accepted.ToString("N0") ?? "—";
                     row.Cells[7].Value = data?.Duplicates.ToString("N0") ?? "—";
                     row.Cells[8].Value = data?.NoReads.ToString("N0") ?? "—";
+                    var serial = _store?.SerialInput(id);
+                    row.Cells[9].Value = serial == null ? "—" : $"{serial.Bytes} B  {serial.Issue}";
                 }
                 hint.Text = _store == null ? "收集中可查看收碼紀錄" : "僅列目前設定的設備，統計包含歷史收碼";
                 UpdateSelection();

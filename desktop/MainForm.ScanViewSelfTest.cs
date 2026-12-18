@@ -73,9 +73,20 @@ internal sealed partial class MainForm
             form._collectorCts = new CancellationTokenSource();
             form._collectorTask = Task.CompletedTask;
             form.SwitchPage(0);
+            form._barcodeSearch.Text = "previous-shift-filter";
             form.BeginScanFeed(mqtt);
             form.UpdateButtons();
+            store.ReportSerial(id, 14, "收到 CR，等待 LF 結尾");
+            var report = SerialCheckDialog.Describe(inputs.Config.ScannerProfiles, store);
+            AssertScanView(report.Contains("COM3") && report.Contains("14 B") && report.Contains("5 筆") &&
+                report.Contains("等待 LF") && !report.Contains("PCB-"), "Offline COM report must contain counts only");
             form.RefreshCounters();
+            AssertScanView(form._barcodeSearch.Text == "" && form._scanHelp.Text.Contains("COM3") &&
+                form._scanHelp.Text.Contains("14 B") && form._scanHelp.Text.Contains("等待 LF"), "Missing COM input diagnostics");
+            store.ReportSerial(id, 1);
+            form.RefreshCounters();
+            AssertScanView(form._scanHelp.Text.Contains("15 B") && !form._scanHelp.Text.Contains("等待 LF"),
+                "COM input warning did not clear");
             form._launchPending = true;
             AssertScanView(!form.TakePageLaunch(false, false) && form.TakePageLaunch(true, false) &&
                 !form.TakePageLaunch(true, false), "Only open the page once when the station is ready");

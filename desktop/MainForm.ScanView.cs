@@ -200,6 +200,7 @@ internal sealed partial class MainForm
 
     private void RefreshOperatorMode()
     {
+        _scanHelp.ForeColor = MutedModern;
         var edge = _stationActive ? _activeEdgeConfig?.Edge : _edge;
         _scanHelp.Text = _stationActive || _stationServer != null
             ? "正式掃碼時請保持 MES 網頁在前景，過站結果以網頁為準。SODA 回執只確認收碼。"
@@ -228,7 +229,8 @@ internal sealed partial class MainForm
         _displayProfiles = profiles.Select(p => new ScannerProfile
         {
             DeviceId = _edge?.Devices.Any(d => d.DeviceId == p.DeviceId) == true ? p.DeviceId : p.DeviceId.Trim(),
-            Role = p.Role
+            Role = p.Role, Transport = p.Transport, Host = p.Host, Port = p.Port, Framing = p.Framing,
+            BaudRate = p.BaudRate
         }).ToArray();
         RefreshScanSourceFilter();
         var featured = _displayProfiles.OrderBy(p => p.Role == "top" ? 0 : p.Role == "bottom" ? 1 : 2).Take(2).ToArray();
@@ -302,6 +304,9 @@ internal sealed partial class MainForm
     private void BeginScanFeed(Settings settings)
     {
         ResetScanFeed();
+        // A previous scanner or barcode filter can hide every scan on a new shift.
+        _barcodeSearch.Clear();
+        if (_scanSource.Items.Count != 0) _scanSource.SelectedIndex = 0;
         _scanSettingsSnapshot = settings;
         if (_store is null) return;
         // Seed at most two low-frequency devices once, never rescan their history on each timer tick.
@@ -316,6 +321,7 @@ internal sealed partial class MainForm
     private void RefreshScanFeed()
     {
         if (_store is null) return;
+        ShowSerialStatus();
         _recentScans = _store.RecentScans(ScanDisplayLimit).Where(MatchesCurrentStation).ToArray();
         _scanDisplayError = false;
         foreach (var group in _recentScans.Where(s => _latestDeviceControls.ContainsKey(s.DeviceId)).GroupBy(s => s.DeviceId))
@@ -338,6 +344,21 @@ internal sealed partial class MainForm
             return;
         }
         _scanTotals.Text = $"本機資料庫：共 {_total.Text} 筆 · 有效 {_accepted.Text} · 重複 {_duplicates.Text} · 讀取失敗 {_noReads.Text}　 |　{_overviewSync.Text}";
+    }
+
+    private void ShowSerialStatus()
+    {
+        if (_store == null || _stopping || _collectorCts == null) return;
+        var ports = _displayProfiles.Where(p => p.Transport == "serial")
+            .Select(p => (Profile: p, Status: _store.SerialInput(p.DeviceId)))
+            .OrderByDescending(row => row.Status?.Issue != null).ToArray();
+        if (ports.Length == 0) return;
+        _scanHelp.ForeColor = ports[0].Status?.Issue == null ? MutedModern : Warning;
+        _scanHelp.Text = string.Join("　｜　", ports.Take(2).Select(row =>
+            $"{row.Profile.Host} {row.Profile.BaudRate} {row.Profile.Framing.ToUpperInvariant()} · " +
+            (row.Status is null ? "連線中" : $"{row.Status.Bytes} B" +
+             (row.Status.Issue == null ? row.Status.Bytes == 0 ? " 等待資料" : "" : $" {row.Status.Issue}"))))
+            + (ports.Length > 2 ? "　更多請看設備狀態與統計" : "");
     }
 
     private void UpdateLatestDevices()

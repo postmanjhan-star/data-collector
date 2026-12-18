@@ -1,4 +1,6 @@
-# SMT Data Collector — 使用手冊（2.16.0）
+# SMT Data Collector — 使用手冊（2.16.1）
+
+> **COM 掃碼沒反應**　請從「設定 → 掃描與傳送設定」核對 Windows 偵測到的埠並勾選使用。MES 和 SODA 同時啟用時共用這份清單。主畫面下方可查看本次接收量及結尾提示。詳見 [COM 收碼檢查](docs/SMT_INTEGRATION.md)。
 
 Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、COM 與 USB HID 掃描設備。主畫面以**每筆條碼、設備來源及資料狀態**呈現，依使用者設定顯示正式或測試模式。資料先存本機 SQLite，可依設定經 HTTPS 或 MQTT 同步。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
 
