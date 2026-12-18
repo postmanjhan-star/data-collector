@@ -119,6 +119,10 @@ internal sealed partial class MainForm
             if (menu.Items.Find("SmtStationSettings", false).Length != 1 ||
                 menu.Items[0].Text != "掃描與傳送設定")
                 throw new InvalidOperationException("Expected a single station entry in the compact settings menu");
+            using (var enrolled = new SmtStationDialog(new CollectorOptions {
+                Edge = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true, MqttHost = "broker.example.invalid", MqttUsername = "test" }
+            }, useSaved: false))
+                if (!enrolled.MqttOnly) throw new InvalidOperationException("New SODA setup should not require a NAS URL");
             using (var station = new SmtStationDialog(new CollectorOptions {
                 SmtStationPage = "http://nas.example.invalid/mes/SMT/html/smt_station_collector.html",
                 Edge = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true, MqttHost = "broker.example.invalid", MqttUsername = "test" },

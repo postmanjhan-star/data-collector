@@ -21,6 +21,8 @@ internal sealed class StationChoices
     public bool AutoCollect { get; set; }
     internal bool ResumeOnLaunch => ResumeMes || (AutoCollect && Destination is "preview" or "mqtt");
     public bool KeepOthers { get; set; } = true;
+    // Only local endpoint fingerprints and scanner IDs. Routing belongs to SODA.
+    public Dictionary<string, string> ScannerIds { get; set; } = new();
     // Null on older profiles and MES-only sessions. The MES mode never selects a broker.
     public bool? MqttTestMode { get; set; }
     internal bool ResumeMes => Destination == "mes" && AutoOpen;
@@ -41,11 +43,18 @@ internal sealed class StationChoices
         string template = Path.Combine(AppContext.BaseDirectory, "smt-station-page.txt");
         string old = Path.Combine(Path.GetDirectoryName(ConfigFile.PathName)!, "smt-usb-page.txt");
         if (useSaved && File.Exists(FileName))
-            return JsonSerializer.Deserialize<StationChoices>(File.ReadAllBytes(FileName)) ??
+        {
+            var saved = JsonSerializer.Deserialize<StationChoices>(File.ReadAllBytes(FileName)) ??
                 throw new InvalidDataException("無法讀取過站設定。");
+            saved.RestoreScannerIds(options);
+            return saved;
+        }
         var profiles = UnifiedDeviceModel.Read(options);
         var result = new StationChoices
         {
+            // A new enrolled SODA station should not need a NAS URL. Never change a saved route.
+            Destination = options.Edge?.IsManaged == true && string.IsNullOrWhiteSpace(options.SmtStationPage)
+                && !(useSaved && (File.Exists(old) || File.Exists(template))) ? "mqtt" : "preview",
             Url = useSaved && File.Exists(old) ? File.ReadAllText(old).Trim() :
                 !string.IsNullOrEmpty(options.SmtStationPage) ? options.SmtStationPage :
                 File.Exists(template) ? File.ReadAllText(template).Trim() : "",
@@ -58,6 +67,21 @@ internal sealed class StationChoices
 
     public void Save() => AtomicConfigFile.Write(FileName, JsonSerializer.SerializeToUtf8Bytes(this));
 
+    internal void RestoreScannerIds(CollectorOptions options)
+    {
+        if (ScannerIds == null || ScannerIds.Any(p => p.Key.Length != 64 ||
+            p.Key.Any(c => !char.IsAsciiHexDigitLower(c)) || string.IsNullOrWhiteSpace(p.Value)) ||
+            ScannerIds.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ScannerIds.Count)
+            throw new InvalidDataException("掃描器代號紀錄異常，請先還原備份並核對 SODA 綁定。");
+        if (ScannerIds.Count != 0 || !MqttTestMode.HasValue) return;
+        // 2.15 dual mode projected IDs without writing the selected rows into config.json.
+        // Reconstruct the last active selection before the operator edits or reorders its rows.
+        var rows = Source == "USB"
+            ? new List<ScannerProfile> { CollectorBinding.Usb(options, UsbEndpoint, UsbRole, UsbFraming) }
+            : new StationInputs(this, false, forMqtt: true).Config.ScannerProfiles;
+        CollectorBinding.ForMqtt(options, rows, false, ScannerIds);
+    }
+
     internal UsbStation RestoreUsb(CollectorOptions options, IEnumerable<string> connected)
     {
         if (Source == "USB" && Destination == "preview" && string.IsNullOrEmpty(UsbEndpoint) && MqttTestMode == null)
@@ -67,7 +91,7 @@ internal sealed class StationChoices
             !connected.Contains(UsbEndpoint, StringComparer.OrdinalIgnoreCase) ||
             UsbFraming is not ("enter" or "tab") || UsbRole is not ("manual" or "top" or "bottom"))
             throw new InvalidOperationException("原本的 USB 掃描器未連線或已變更。請在「掃描與傳送設定」重新確認。");
-        var profile = CollectorBinding.Usb(options, UsbEndpoint, UsbRole, UsbFraming);
+        var profile = CollectorBinding.Usb(options, UsbEndpoint, UsbRole, UsbFraming, ScannerIds);
         return new(SmtStationServer.ValidatePage(Url).AbsoluteUri, profile.DeviceId, UsbEndpoint, UsbFraming, Destination == "mes", UsbRole);
     }
 }

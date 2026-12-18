@@ -1,8 +1,10 @@
-# SMT Data Collector — 使用手冊（2.15.0）
+# SMT Data Collector — 使用手冊（2.16.0）
 
 Windows 10 x64 產線工具：C# / .NET 10 GUI + 系統匣常駐，支援 TCP、COM 與 USB HID 掃描設備。主畫面以**每筆條碼、設備來源及資料狀態**呈現，依使用者設定顯示正式或測試模式。資料先存本機 SQLite，可依設定經 HTTPS 或 MQTT 同步。**產線電腦不需要安裝 Python、PHP、.NET Runtime 或 Visual Studio。**
 
-> **2.15.0 先在 Collector 輸入當班工號，再開啟 MES 網頁。** 首次設定掃描器和傳送目的地後，輸入工號按 Enter。正式過站網頁自動帶入工號，首次選線別及站點，看到「正式過站中」再掃碼。升級時須同步更新 NAS 的 `smt_station_collector.html`。
+> **單用 SODA**　在「設定 → 掃描與傳送設定」只勾「SODA（MQTT）」並儲存。下次開啟輸入工號就能收碼，不需 NAS 網址。已有的目的地保持原設定。線別、站點與機台由 SODA 管理。詳見 [設備綁定說明](docs/SMT_INTEGRATION.md) 和 [SODA 施工單](docs/SODA_IMPLEMENTATION_PROMPT.md)。後端查頭站及扣料功能需另外實作與驗收。
+>
+> **使用 MES 網頁時**　首次設定掃描器和傳送目的地後，輸入工號按 Enter。正式過站網頁自動帶入工號，首次選線別及站點，看到「正式過站中」再掃碼。若網頁尚未支援工號帶入，請更新 NAS 的 `smt_station_collector.html`。
 >
 > 勾選 SODA（MQTT）時，每筆訊息會包含 `scan.operator_id`，離線補傳保留原工號。僅預覽 MES 且未勾 MQTT 時免輸入工號。換班請等最後一筆過站結果回來，在桌面按「暫停收集」再按「繼續收集」，輸入新工號。詳見 [SMT 整合說明](docs/SMT_INTEGRATION.md)。
 >

@@ -201,6 +201,11 @@ internal sealed partial class MainForm
     private void RefreshOperatorMode()
     {
         var edge = _stationActive ? _activeEdgeConfig?.Edge : _edge;
+        _scanHelp.Text = _stationActive || _stationServer != null
+            ? "正式掃碼時請保持 MES 網頁在前景，過站結果以網頁為準。SODA 回執只確認收碼。"
+            : edge?.IsManaged == true
+                ? "線別與站點請在 SODA 綁定。SODA 已確認只代表收碼，扣料結果請查後端。"
+                : "請在「設定 → 掃描與傳送設定」選擇設備和傳送目的地。";
         bool test = !_stationActive && edge?.TestMode == true;
         _environmentBadge.Text = edge == null ? (_stationActive ? _stationProduction ? "MES 正式" : "MES 預覽" : "模式未設定") :
             (edge.IsManaged ? "SODA" : edge.MqttEnabled ? "MQTT" : "收集") + (edge.TestMode ? " 測試" : " 正式");

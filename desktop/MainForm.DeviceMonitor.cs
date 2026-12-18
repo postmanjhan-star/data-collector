@@ -22,7 +22,7 @@ internal sealed partial class MainForm
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = heading, Width = LogicalToDeviceUnits(width),
                 SortMode = DataGridViewColumnSortMode.NotSortable });
         grid.Columns[0].Frozen = true;
-        var configured = UnifiedDeviceModel.Read(ReadForm());
+        var configured = _stationActive && _stationProfiles != null ? _stationProfiles : UnifiedDeviceModel.Read(ReadForm());
         var rows = new Dictionary<string, DataGridViewRow>(StringComparer.Ordinal);
         foreach (var device in configured)
         {
@@ -101,6 +101,34 @@ internal sealed partial class MainForm
         triggerOff.Click += async (_, _) => await Send(false);
         commands.Controls.AddRange(new Control[] { triggerOn, triggerOff, hint });
         dialog.Controls.Add(grid); dialog.Controls.Add(commands);
+        var edge = _collectorCts != null ? _activeEdgeConfig?.Edge : _edge;
+        if (edge?.IsManaged == true)
+        {
+            var binding = new TextBox { Dock = DockStyle.Top, ReadOnly = true, BorderStyle = BorderStyle.FixedSingle,
+                AccessibleName = "SODA 設備綁定識別", TabStop = true };
+            var copy = new Button { Text = "複製 SODA 綁定資料", AutoSize = true };
+            string? installation = null;
+            try { installation = ManagedIdentity.ReadExisting(); }
+            catch (Exception error) { binding.Text = "無法取得安裝 UUID。請核對 SODA 安裝身分。"; AppendLog(error.Message); }
+            void DisplayBinding()
+            {
+                string? device = grid.CurrentRow?.Cells[0].Value?.ToString();
+                copy.Enabled = installation != null && device != null;
+                if (installation != null)
+                    binding.Text = device == null ? "請選擇掃描器" :
+                        $"環境 {(edge.TestMode ? "test" : "production")}   設備 {device}   安裝 UUID {installation}";
+            }
+            copy.Click += (_, _) =>
+            {
+                try { Clipboard.SetText(binding.Text); }
+                catch (System.Runtime.InteropServices.ExternalException) { MessageBox.Show(dialog, "無法複製，請稍後重試。"); }
+            };
+            grid.SelectionChanged += (_, _) => DisplayBinding();
+            dialog.Shown += (_, _) => DisplayBinding();
+            commands.Controls.Add(copy);
+            commands.Controls.SetChildIndex(copy, 0);
+            dialog.Controls.Add(binding);
+        }
         Refresh(); timer.Start(); dialog.ShowDialog(this); timer.Stop();
     }
 

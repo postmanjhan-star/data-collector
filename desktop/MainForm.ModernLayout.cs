@@ -7,6 +7,7 @@ namespace HF811Collector.Desktop;
 internal sealed partial class MainForm
 {
     private readonly Panel _pageHost = new() { Dock = DockStyle.Fill };
+    private readonly Label _scanHelp = MLabel("", 8.5f, false, MutedModern);
     private readonly Label _connectionLine = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(46, 70, 96) };
     private readonly Label _networkNote = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(105, 121, 140) };
     private Panel? _overviewPage;
@@ -124,8 +125,7 @@ internal sealed partial class MainForm
         _syncPage = BuildSyncPage();
         _pageHost.Controls.AddRange(new Control[] { _overviewPage, _settingsPage, _logsPage, _syncPage });
         _shell.Controls.Add(_pageHost, 0, 2);
-        var footer = MLabel("SODA 確認代表已收到條碼。正式掃碼時請保持 MES 網頁在前景，過站結果以網頁為準。", 8.5f, false, MutedModern);
-        _shell.Controls.Add(footer, 0, 3);
+        _shell.Controls.Add(_scanHelp, 0, 3);
         SwitchPage(0);
         ResumeLayout(true);
     }

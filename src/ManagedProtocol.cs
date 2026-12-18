@@ -9,15 +9,17 @@ namespace HF811Collector;
 public static class ManagedIdentity
 {
     static readonly object Gate = new();
-    public static string LoadOrCreate(string? directory = null)
+    public static string LoadOrCreate(string? directory = null) => Load(directory, true);
+    public static string ReadExisting(string? directory = null) => Load(directory, false);
+    private static string Load(string? directory, bool create)
     {
         lock (Gate)
         {
             directory ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HF811Collector");
-            Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, "installation-id.txt");
-            if (!File.Exists(path))
+            if (create && !File.Exists(path))
             {
+                Directory.CreateDirectory(directory);
                 string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
@@ -84,8 +86,10 @@ public static class ManagedProtocol
         string dir = Path.Combine(Path.GetTempPath(), "managed-edge-" + Guid.NewGuid().ToString("N"));
         try
         {
+            try { ManagedIdentity.ReadExisting(dir); throw new Exception("Reading generated a new identity"); }
+            catch (IOException) when (!Directory.Exists(dir)) { }
             string id = ManagedIdentity.LoadOrCreate(dir);
-            if (id != ManagedIdentity.LoadOrCreate(dir)) throw new Exception("Identity not stable");
+            if (id != ManagedIdentity.LoadOrCreate(dir) || id != ManagedIdentity.ReadExisting(dir)) throw new Exception("Identity not stable");
             var cfg = new Settings();
             string legacy = Path.Combine(dir, "scans");
             string test = EdgeRuntime.DatabaseFor(legacy, true, true);

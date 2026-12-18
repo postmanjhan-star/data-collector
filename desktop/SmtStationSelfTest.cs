@@ -13,8 +13,39 @@ internal static class SmtStationSelfTest
     private const string Origin = "http://station.example.invalid";
     private const string Page = Origin + "/mes/SMT/smt_station_collector.html";
 
+    private static void CheckScannerHistory()
+    {
+        var original = new CollectorOptions { Edge = new EdgeOptions { PrimaryTcpEnabled = false } };
+        var choices = new StationChoices { Source = "COM", MqttTestMode = true,
+            Com = new() { new(true, "COM3", "manual", "115200", "lf"), new(true, "COM4", "top", "9600", "lf") } };
+        var rows = new StationInputs(choices, false, forMqtt: true).Config.ScannerProfiles;
+        var previous = CollectorBinding.ForMqtt(original, rows, false);
+        choices.RestoreScannerIds(original);
+        var reduced = CollectorBinding.ForMqtt(previous, rows.Skip(1).ToList(), false, choices.ScannerIds);
+        var restored = UnifiedDeviceModel.Clone(choices).ScannerIds;
+        rows[0].Role = "bottom";
+        rows[1].Role = "manual";
+        var added = UnifiedDeviceModel.Clone(rows[0]);
+        added.Host = "COM5";
+        var result = CollectorBinding.ForMqtt(reduced, new[] { added, rows[1], rows[0] }, false, restored);
+        string Id(string host) => result.ScannerProfiles.Single(p => p.Host == host).DeviceId;
+        if (Id("COM3") != "scanner-1" || Id("COM4") != "scanner-2" || Id("COM5") != "scanner-3" ||
+            restored.Count != 3 || result.SmtStationPage != "" || result.SyncEnabled)
+            throw new InvalidOperationException("SODA scanner bindings changed after editing the active readers");
+        var listener = new ScannerProfile { Transport = "tcp-listen", Host = "0.0.0.0", Port = 5555, ExpectedPeerIp = "192.0.2.1" };
+        var other = UnifiedDeviceModel.Clone(listener);
+        other.ExpectedPeerIp = "192.0.2.2";
+        if (CollectorBinding.SameEndpoint(listener, other))
+            throw new InvalidOperationException("Listener reused the previous peer identity");
+        added.DeviceId = Id("COM3");
+        try { CollectorBinding.RememberIds(restored, new[] { added }); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidOperationException("Conflicting device binding accepted");
+    }
+
     public static async Task RunAsync()
     {
+        CheckScannerHistory();
         await CheckSources();
         var devices = SmtIniImporter.Parse("[serial]\nports=COM3:上掃,COM4:下掃\nbaudrate=115200\ndedup_ms=1000").Configuration;
         var original = new CollectorOptions { CollectorId = "SMT-TEST" };
@@ -192,6 +223,12 @@ internal static class SmtStationSelfTest
             !mqtt.Edge.TestMode || inputs.Config.Edge.MqttEnabled)
             throw new InvalidOperationException("Dual station must reuse MQTT identity without separate readers");
         var installation = Guid.NewGuid().ToString("D");
+        var inventory = JsonSerializer.Deserialize<JsonElement>(ManagedProtocol.Inventory(mqtt, installation));
+        if (inventory.GetProperty("installation_id").GetString() != installation ||
+            inventory.GetProperty("environment").GetString() != "test" ||
+            !inventory.GetProperty("devices").EnumerateArray().Select(d => d.GetProperty("device_id").GetString())
+                .SequenceEqual(profiles.Select(p => p.DeviceId)))
+            throw new InvalidOperationException("SODA binding identity differs from the active readers");
         // On the network path exercise the actual publisher and scanner together.
         // COM cases exercise the managed SODA outbox without credentials or a live broker.
         var received = new System.Collections.Concurrent.ConcurrentQueue<string>();

@@ -33,6 +33,7 @@ internal sealed partial class MainForm
             }
             if (saved.Destination == "mqtt")
             {
+                CollectorBinding.RememberIds(saved.ScannerIds, UnifiedDeviceModel.Read(original));
                 if (original.Edge?.MqttEnabled != true)
                 {
                     _pendingMqttSetup = true;
@@ -44,9 +45,9 @@ internal sealed partial class MainForm
             }
             if (saved.Destination is not ("mes" or "preview")) throw new InvalidDataException("無法辨識傳送目的地。");
             if (saved.Source == "USB")
-                RunStation(saved.RestoreUsb(original, RawKeyboardWindow.ListKeyboards()), null, saved.MqttTestMode);
+                RunStation(saved.RestoreUsb(original, RawKeyboardWindow.ListKeyboards()), null, saved.MqttTestMode, saved.ScannerIds);
             else
-                RunStation(null, new StationInputs(saved, saved.Destination == "mes"), saved.MqttTestMode);
+                RunStation(null, new StationInputs(saved, saved.Destination == "mes"), saved.MqttTestMode, saved.ScannerIds);
         }
         catch (Exception error) { ReportError("未恢復收集，請檢查「掃描與傳送設定」", error); }
         // A failed station restore must not fall back to an unrelated collector.
@@ -66,7 +67,8 @@ internal sealed partial class MainForm
         StartCollector();
     }
 
-    private void RunStation(UsbStation? usb, StationInputs? inputs, bool? mqttTestMode, Action? remember = null)
+    private void RunStation(UsbStation? usb, StationInputs? inputs, bool? mqttTestMode,
+        Dictionary<string, string>? scannerIds = null, Action? remember = null)
     {
         if (!CanMaintainData || (usb == null) == (inputs == null)) throw new InvalidOperationException("無法同時使用兩個收集器。");
         try
@@ -75,7 +77,7 @@ internal sealed partial class MainForm
             if (!first) throw new InvalidOperationException("已有另一個收集器正在運作。");
             if (usb?.Endpoint is { } path && !RawKeyboardWindow.ListKeyboards().Contains(path, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException("原本的 USB 掃描器未連線，請重新確認設備。");
-            var mqtt = mqttTestMode.HasValue ? CollectorBinding.ForStation(ReadForm(), usb, inputs, mqttTestMode.Value) : null;
+            var mqtt = mqttTestMode.HasValue ? CollectorBinding.ForStation(ReadForm(), usb, inputs, mqttTestMode.Value, scannerIds) : null;
             var source = inputs?.Source.ToLowerInvariant() ?? "usb";
             int dedup = inputs?.Config.DedupWindowMs ?? 1500;
             bool production = inputs?.Production ?? usb!.Production;
@@ -234,7 +236,7 @@ internal sealed partial class MainForm
             }
             if (dialog.Inputs != null || dialog.Usb != null)
             {
-                RunStation(dialog.Usb, dialog.Inputs, dialog.MqttTestMode, dialog.Remember);
+                RunStation(dialog.Usb, dialog.Inputs, dialog.MqttTestMode, dialog.ScannerIds, dialog.Remember);
                 return;
             }
             if (dialog.Result is { } draft && CommitDeviceDraft(draft))
@@ -274,6 +276,7 @@ internal sealed class SmtStationDialog : Form
     internal bool MqttOnly => _soda.Checked && !_mes.Checked;
     private bool Both => _soda.Checked && _mes.Checked;
     internal bool? MqttTestMode => _choices.MqttTestMode;
+    internal Dictionary<string, string> ScannerIds => _choices.ScannerIds;
     private readonly ComboBox _source = Drop("StationSource", "USB", "COM", "Network");
     private const string LiveMode = "MES 正式過站 · 輸入工號後生效";
     private readonly ComboBox _mode = Drop("StationMode", "MES 預覽 · 不過站", LiveMode);
@@ -439,7 +442,7 @@ internal sealed class SmtStationDialog : Form
     {
         _endpoint = endpoint;
         _framing = framing == "tab" ? "tab" : "enter";
-        string id = CollectorBinding.Usb(_original, endpoint, _choices.UsbRole, _framing).DeviceId;
+        string id = CollectorBinding.Usb(_original, endpoint, _choices.UsbRole, _framing, ScannerIds).DeviceId;
         _usb.Text = $"2D BarCode Scanner（{id}）";
     }
 
@@ -493,7 +496,9 @@ internal sealed class SmtStationDialog : Form
                 (edge.TestMode ? "測試環境" : "正式環境") + "　·　" + (edge.IsManaged ? "SODA 已註冊" : "已手動設定 MQTT") :
                 "待設定。下一步可使用 SODA 註冊碼或手動設定 MQTT 連線。";
             _hint.ForeColor = Color.Teal;
-            _hint.Text = "只收集原始掃碼。輸入工號後開始收集，工號隨每筆 MQTT 掃碼傳送。";
+            _hint.Text = _original.Edge?.IsManaged == true
+                ? "線別與站點請在 SODA 綁定。上掃／下掃僅代表位置，扣料前須由後端核對頭站面別。"
+                : "只收集原始掃碼。輸入工號後開始收集，工號隨每筆 MQTT 掃碼傳送。";
             return;
         }
         _hint.ForeColor = _mode.SelectedIndex == 1 ? Color.Firebrick : Color.Teal;
@@ -655,23 +660,27 @@ internal sealed class SmtStationDialog : Form
                     throw new InvalidOperationException("掃描器已拔除。請重新偵測或掃碼確認。");
                 _choices.UsbEndpoint = _endpoint;
                 _choices.UsbFraming = _framing;
-                selected = CollectorBinding.Usb(_original, _endpoint, _choices.UsbRole, _framing);
+                selected = CollectorBinding.Usb(_original, _endpoint, _choices.UsbRole, _framing, ScannerIds);
             }
             if (IsUsb && _endpoint == null) _choices.UsbEndpoint = "";
             if (MqttOnly)
             {
                 var rows = IsUsb ? new List<ScannerProfile> { selected ?? throw new InvalidOperationException("請先選擇實體掃描器。") } :
                     new StationInputs(_choices, false, forMqtt: true).Config.ScannerProfiles;
-                var draft = CollectorBinding.ForMqtt(_original, rows, _keepOthers.Checked);
+                var ids = new Dictionary<string, string>(ScannerIds);
+                var draft = CollectorBinding.ForMqtt(_original, rows, _keepOthers.Checked, ids);
                 var active = UnifiedDeviceModel.Read(draft);
                 var inactive = UnifiedDeviceModel.Read(_original).Where(old =>
                     !active.Any(p => CollectorBinding.SameEndpoint(old, p))).Select(p => p.DeviceId).ToList();
                 string details = "本次 MQTT 收集設備\n" + string.Join("\n", active.Select(p =>
                     $"{p.DeviceId}　{(p.Transport == "hid" ? "USB" : p.Host)}　{LabelFor(p.Role)}"));
                 if (inactive.Count > 0) details += "\n\n以下設備將移出主程式收集清單\n" + string.Join("、", inactive);
+                if (draft.Edge?.IsManaged == true)
+                    details += "\n\n請在 SODA 核對設備代號、線別、站點及 MES Machine ID。此模式不開啟 MES 網頁。";
                 details += "\n\n將停用舊版 HTTP 同步與 COM 網頁連動，保留歷史資料。已設定 MQTT 時，儲存後和下次開啟須先輸入工號，工號隨掃碼傳送。";
                 if (MessageBox.Show(this, details, "確認套用 MQTT 收集清單", MessageBoxButtons.OKCancel,
                     MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                _choices.ScannerIds = ids;
                 Result = draft;
                 DialogResult = DialogResult.OK;
                 return;
