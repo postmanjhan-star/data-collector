@@ -209,7 +209,11 @@ public sealed partial class ScanStore : IDisposable
     long _count;
     readonly int _dedupMs;
     readonly string _noRead;
-    public static ScanStore Preview(int dedupWindowMs) => new(":memory:", dedupWindowMs, "NOREAD", true);
+    // Bound once per desktop session. Never derive an old event's operator at publish time.
+    public string? OperatorId { get; init; }
+
+    public static ScanStore Preview(int dedupWindowMs, string? operatorId = null) =>
+        new(":memory:", dedupWindowMs, "NOREAD", true) { OperatorId = operatorId };
 
     public ScanStore(string path, int dedupWindowMs, string noRead) : this(path, dedupWindowMs, noRead, false) { }
 
@@ -262,8 +266,8 @@ public sealed partial class ScanStore : IDisposable
             if (!noRead) _recent[key] = now;
             using var cmd = _db.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO scans(event_id,received_at_utc,device_id,barcode,raw_hex,source_address,is_duplicate,is_no_read)
-                VALUES($event,$time,$device,$barcode,$hex,$source,$duplicate,$noRead)
+                INSERT INTO scans(event_id,received_at_utc,device_id,barcode,raw_hex,source_address,is_duplicate,is_no_read,operator_id)
+                VALUES($event,$time,$device,$barcode,$hex,$source,$duplicate,$noRead,$operator)
                 """;
             cmd.Parameters.AddWithValue("$event", Guid.NewGuid().ToString("D"));
             cmd.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz", CultureInfo.InvariantCulture));
@@ -273,6 +277,7 @@ public sealed partial class ScanStore : IDisposable
             cmd.Parameters.AddWithValue("$source", source);
             cmd.Parameters.AddWithValue("$duplicate", dupe ? 1 : 0);
             cmd.Parameters.AddWithValue("$noRead", noRead ? 1 : 0);
+            cmd.Parameters.AddWithValue("$operator", (object?)OperatorId ?? DBNull.Value);
             cmd.ExecuteNonQuery();
             _sessionScans[device] = DateTimeOffset.UtcNow;
             _count++;

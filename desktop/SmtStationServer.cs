@@ -38,6 +38,7 @@ internal sealed class SmtStationServer
     private readonly bool _operatorStart;
     private readonly bool? _mqttTest;
     private int _occupied;
+    private int _offeredAutoStart;
     private volatile int _port;
 
     public bool IsReady => _port > 0;
@@ -107,6 +108,7 @@ internal sealed class SmtStationServer
     {
         _page = ValidatePage(url);
         _production = cfg.UsesEdge && !cfg.Edge.TestMode;
+        _operatorStart = _production && store.OperatorId != null;
         _store = store;
         _ports = cfg.ScannerProfiles.Where(p => p.Transport == "serial")
             .ToDictionary(p => p.DeviceId.Trim(), p => new Input(p.Host.Trim(), p.Role,
@@ -201,7 +203,11 @@ internal sealed class SmtStationServer
         }
         long cursor = _store?.StationCursor() ?? 0;
         if (_store == null) _manual = Channel.CreateBounded<string>(8);
-        await Send(new { type = "ready", mode = _production ? "mes" : "preview", operatorStart = _operatorStart,
+        // The paired page receives the current identity only over the authenticated loopback socket.
+        // A new tab after a disconnect must explicitly resume after checking the last MES result.
+        bool autoStart = _operatorStart && _store?.OperatorId != null &&
+            Interlocked.Exchange(ref _offeredAutoStart, 1) == 0;
+        await Send(new { type = "ready", operator_id = _store?.OperatorId, autoStart, mode = _production ? "mes" : "preview", operatorStart = _operatorStart,
             mqttEnvironment = _mqttTest is null ? null : _mqttTest.Value ? "test" : "production" });
         var closed = ws.ReceiveAsync(new ArraySegment<byte>(new byte[8]), token);
         int tick = 0;

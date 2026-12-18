@@ -91,6 +91,26 @@ public static class ManagedProtocol
             string test = EdgeRuntime.DatabaseFor(legacy, true, true);
             string prod = EdgeRuntime.DatabaseFor(legacy, false, true);
             if (test == prod || test == EdgeRuntime.DatabaseFor(legacy, true)) throw new Exception("Managed database isolation");
+            // A previous shift can be offline before the managed payload is built.
+            string shifts = Path.Combine(dir, "shifts.sqlite3");
+            using (var old = new ScanStore(shifts, 0, "NOREAD")) old.Save("OLD"u8.ToArray(), "TOP", "test");
+            using (var first = new ScanStore(shifts, 0, "NOREAD") { OperatorId = "00123" })
+                first.Save("A"u8.ToArray(), "TOP", "test");
+            using (var next = new ScanStore(shifts, 0, "NOREAD") { OperatorId = "B456" })
+            {
+                next.Save("B"u8.ToArray(), "TOP", "test");
+                var events = next.PendingMqttBatch(3);
+                if (!events.Select(x => x.OperatorId).SequenceEqual(new string?[] { null, "00123", "B456" }) ||
+                    next.PendingBatch(3).Any(x => x.OperatorId != null) || Scan(cfg,id,events[0]).Contains("operator_id"))
+                    throw new Exception("Operator isolation or legacy serialization failed");
+                next.PrepareManagedDeliveries(cfg, id);
+                foreach (var row in events)
+                {
+                    var delivery = next.DueManagedDeliveries().Single(x => x.EventId == row.EventId);
+                    if (delivery.Payload != Scan(cfg, id, row) || delivery.PayloadSha256 != Hash(delivery.Payload))
+                        throw new Exception("MQTT operator changed across shifts");
+                }
+            }
             string eventId;
             using (var store = new ScanStore(test, 0, "NOREAD"))
             {

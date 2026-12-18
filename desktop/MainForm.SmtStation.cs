@@ -55,7 +55,7 @@ internal sealed partial class MainForm
 
     private async Task ToggleCollectionAsync()
     {
-        if (_stopping || _editingStation || _closingForReal || _maintenanceBusy) return;
+        if (_enteringOperator || _stopping || _editingStation || _closingForReal || _maintenanceBusy) return;
         if (_collectorCts != null) { await StopCollectorAsync(); return; }
         if (_previewOnly != null) { RunStation(_previewOnly, null, null); return; }
         if (_simulatorCts == null && !_resumeBackground)
@@ -78,18 +78,20 @@ internal sealed partial class MainForm
             var mqtt = mqttTestMode.HasValue ? CollectorBinding.ForStation(ReadForm(), usb, inputs, mqttTestMode.Value) : null;
             var source = inputs?.Source.ToLowerInvariant() ?? "usb";
             int dedup = inputs?.Config.DedupWindowMs ?? 1500;
-            _stationProduction = inputs?.Production ?? usb!.Production;
-            _store = mqtt != null ? new ScanStore(mqtt.DatabasePath, dedup, mqtt.NoReadValue)
+            bool production = inputs?.Production ?? usb!.Production;
+            remember?.Invoke();
+            _offerInitialSetup = _resumeBackground = _pendingMqttSetup = false;
+            if (!RequestOperator(production, mqttTestMode, out var operatorId)) return;
+            _stationProduction = production;
+            _store = mqtt != null ? new ScanStore(mqtt.DatabasePath, dedup, mqtt.NoReadValue) { OperatorId = operatorId }
                 : _stationProduction ? new ScanStore(Path.Combine(Path.GetDirectoryName(ConfigFile.PathName)!, "data",
-                    $"smt-{source}.sqlite3"), dedup, "NOREAD") : ScanStore.Preview(dedup);
+                    $"smt-{source}.sqlite3"), dedup, "NOREAD") { OperatorId = operatorId } : ScanStore.Preview(dedup);
             _stationServer = inputs != null ? new SmtStationServer(inputs, _store, mqttTestMode) :
                 _stationProduction || mqtt != null ? new SmtStationServer(usb!, _store, mqttTestMode) :
                 new SmtStationServer(usb!.Url, usb.Id, usb.Endpoint != null, usb.Role);
             _collectorCts = new CancellationTokenSource();
             _stationUsb = usb;
             _stationActive = true;
-            _pendingMqttSetup = false;
-            _resumeBackground = false;
             _activeEdgeConfig = mqtt;
             _stationProfiles = inputs?.Config.ScannerProfiles ?? new List<ScannerProfile> {
                 new() { DeviceId = usb!.Id, Role = usb.Role, Transport = "hid", Host = usb.Endpoint ?? "" }
@@ -103,8 +105,6 @@ internal sealed partial class MainForm
             MqttTransport.ResetManagedStatus();
             SwitchPage(0);
             BeginScanFeed(mqtt ?? inputs?.Config ?? new Settings());
-            remember?.Invoke();
-            _offerInitialSetup = false;
             _launchPending = true;
             _collectorTask = StationRuntime.RunSessionAsync(_stationServer, inputs, mqtt, _store, _collectorCts.Token);
             UpdateButtons();
@@ -185,9 +185,10 @@ internal sealed partial class MainForm
     {
         string mode = _stationProduction ? "MES 正式" : "MES 預覽 · 不過站";
         string web = connected ? "網頁已連線" : ready ? "等待網頁連線" : "正在開啟網頁";
-        string hint = connected ? _stationProduction ? "在網頁輸入工號按 Enter，看到「正式過站中」再掃碼。" : "預覽只顯示條碼。" :
-            "網頁關閉時可從「設定 → 開啟 MES 網頁」重開。";
-        _stationInfo.Text = $"{mode}　·　{web}　　{hint}";
+        string hint = connected ? _stationProduction ? "看到「正式過站中」再掃碼。" : "預覽只顯示條碼。" :
+            "重開請選「設定 → 開啟 MES 網頁」。";
+        string who = _store?.OperatorId is { } id ? $"工號 {id}　·　" : "";
+        _stationInfo.Text = $"{who}{mode}　·　{web}　　{hint}";
     }
 
     private void OpenStation()
@@ -204,7 +205,7 @@ internal sealed partial class MainForm
 
     private async Task ConfigureStationAsync()
     {
-        if (_editingStation || _stopping || _closingForReal || _maintenanceBusy || _previewOnly != null) return;
+        if (_enteringOperator || _editingStation || _stopping || _closingForReal || _maintenanceBusy || _previewOnly != null) return;
         if (_simulatorCts != null || _manualSyncBusy || _receiverProbeBusy)
         {
             MessageBox.Show(this, "請先結束模擬或等待同步與連線測試完成。"); return;
@@ -265,7 +266,7 @@ internal sealed class SmtStationDialog : Form
     private readonly CheckBox _mes = new() { Name = "SendMes", Text = "MES 網頁", AutoSize = true, Checked = true };
     private readonly CheckBox _soda = new() { Name = "SendMqtt", Text = "SODA（MQTT）", AutoSize = true };
     private readonly CheckBox _keepOthers = new() { Text = "保留其他類型的收集設備", Dock = DockStyle.Fill, Checked = true };
-    private readonly CheckBox _autoOpen = new() { Name = "AutoOpenMes", AutoSize = true, Text = "下次自動收集並開啟網頁" };
+    private readonly CheckBox _autoOpen = new() { Name = "AutoOpenMes", AutoSize = true, Text = "下次輸入工號後自動開頁" };
     private readonly Label _modeTitle = new() { Text = "MES 過站模式", AutoSize = true, Margin = new Padding(0, 4, 12, 0) };
     private readonly Label _addressTitle = new();
     private readonly Label _mqttInfo = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
@@ -482,7 +483,7 @@ internal sealed class SmtStationDialog : Form
             _hint.ForeColor = _mode.SelectedIndex == 1 || _original.Edge?.TestMode == false ? Color.Firebrick : Color.Teal;
             _hint.Text = _original.Edge is { MqttEnabled: true } current
                 ? $"{(current.IsManaged ? "SODA" : "MQTT")} {(current.TestMode ? "測試" : "正式")}環境會收到原始掃碼。" +
-                    (_mode.SelectedIndex == 1 ? "MES 輸入工號後正式過站。" : "MES 只預覽，不過站。")
+                    (_mode.SelectedIndex == 1 ? "主程式輸入工號後自動帶入 MES。" : "MES 只預覽，不過站。")
                 : "請先到「進階與工具 → MQTT 連線與舊版同步」設定 SODA 註冊或 MQTT 連線。";
             return;
         }
@@ -492,11 +493,11 @@ internal sealed class SmtStationDialog : Form
                 (edge.TestMode ? "測試環境" : "正式環境") + "　·　" + (edge.IsManaged ? "SODA 已註冊" : "已手動設定 MQTT") :
                 "待設定。下一步可使用 SODA 註冊碼或手動設定 MQTT 連線。";
             _hint.ForeColor = Color.Teal;
-            _hint.Text = "只收集原始掃碼。完成 MQTT 設定後自動收集，不呼叫過站 API。";
+            _hint.Text = "只收集原始掃碼。輸入工號後開始收集，工號隨每筆 MQTT 掃碼傳送。";
             return;
         }
         _hint.ForeColor = _mode.SelectedIndex == 1 ? Color.Firebrick : Color.Teal;
-        _hint.Text = _mode.SelectedIndex == 1 ? "首次選線別與站點，輸入工號按 Enter 後掃碼會寫入 MES。不傳送到 SODA。" :
+        _hint.Text = _mode.SelectedIndex == 1 ? "主程式輸入工號後開啟網頁，首次選線別與站點。正式掃碼會寫入 MES。" :
             "主畫面與網頁只預覽條碼，不寫入 MES 或傳送到 SODA。";
     }
 
@@ -668,7 +669,7 @@ internal sealed class SmtStationDialog : Form
                 string details = "本次 MQTT 收集設備\n" + string.Join("\n", active.Select(p =>
                     $"{p.DeviceId}　{(p.Transport == "hid" ? "USB" : p.Host)}　{LabelFor(p.Role)}"));
                 if (inactive.Count > 0) details += "\n\n以下設備將移出主程式收集清單\n" + string.Join("、", inactive);
-                details += "\n\n將停用舊版 HTTP 同步與 COM 網頁連動，保留歷史資料。已設定 MQTT 時，儲存後和下次開啟會自動收集。";
+                details += "\n\n將停用舊版 HTTP 同步與 COM 網頁連動，保留歷史資料。已設定 MQTT 時，儲存後和下次開啟須先輸入工號，工號隨掃碼傳送。";
                 if (MessageBox.Show(this, details, "確認套用 MQTT 收集清單", MessageBoxButtons.OKCancel,
                     MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
                 Result = draft;
@@ -680,8 +681,8 @@ internal sealed class SmtStationDialog : Form
             var inputs = IsUsb ? null : new StationInputs(_choices, production);
             if ((production || Both) && MessageBox.Show(this,
                 $"啟動 {_shown} 掃描器，請確認已停用其他過站程式。\n" + _choices.Url +
-                (!production || _choices.AutoOpen ? "\n下次開啟程式會自動收集並開啟此網頁。" : "") +
-                (Both ? $"\nMQTT {(_choices.MqttTestMode == true ? "測試" : "正式")}環境將立即收碼，包含網頁預覽、暫停或未連線期間。" : "") +
+                (!production || _choices.AutoOpen ? (production || Both ? "\n下次開啟程式輸入工號後，自動收集並開啟此網頁。" : "\n下次開啟程式會自動開啟預覽網頁。") : "") +
+                (Both ? $"\nMQTT {(_choices.MqttTestMode == true ? "測試" : "正式")}環境將收到掃碼與工號，包含網頁預覽、暫停或未連線期間。" : "") +
                 (production ? "\n輸入工號按 Enter 後，前景掃碼會寫入 MES，並可能累計治具次數。" : "\nMES 僅預覽，不寫入過站紀錄。"),
                 "確認傳送目的地", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.OK) return;

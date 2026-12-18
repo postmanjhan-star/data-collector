@@ -7,7 +7,7 @@ internal sealed partial class MainForm
 {
     private readonly Button _maintenanceButton = MButton("資料維護", BlueModern, true);
     private bool _maintenanceBusy;
-    private bool CanMaintainData => !_stationActive && !_maintenanceBusy && !_stopping && !_closingForReal &&
+    private bool CanMaintainData => !_enteringOperator && !_stationActive && !_maintenanceBusy && !_stopping && !_closingForReal &&
         _collectorCts is null && _simulatorCts is null && _simulatorTask is null && !_manualSyncBusy && !_receiverProbeBusy;
 
     private void ShowDataMaintenance()

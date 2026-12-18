@@ -366,10 +366,13 @@ internal sealed partial class MainForm : Form
                 return;
             }
 
+            bool mes = !string.IsNullOrEmpty(saved.SmtStationPage) && cfg.UsesEdge && !cfg.Edge.TestMode;
+            bool? mqttTest = cfg.UsesEdge && cfg.Edge.MqttEnabled ? cfg.Edge.TestMode : null;
+            if (!RequestOperator(mes, mqttTest, out var operatorId)) return;
             _pendingMqttSetup = false;
             _resumeBackground = true;
             _offerInitialSetup = false;
-            _store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue);
+            _store = new ScanStore(cfg.DatabasePath, cfg.DedupWindowMs, cfg.NoReadValue) { OperatorId = operatorId };
             BeginScanFeed(cfg);
             _activeDeviceIds = cfg.ScannerProfiles.Count > 0 ? cfg.ScannerProfiles.Select(s => s.DeviceId.Trim()).ToArray() : new[] { cfg.DeviceId };
             if (cfg.UsesEdge)
@@ -664,7 +667,7 @@ internal sealed partial class MainForm : Form
 
     private async Task ExitApplicationAsync()
     {
-        if (_closingForReal || _editingStation || _stopping) return;
+        if (_closingForReal || _editingStation || _enteringOperator || _stopping) return;
         _closingForReal = true;
         _updateLifetime.Cancel();
         _tray.Visible = false;

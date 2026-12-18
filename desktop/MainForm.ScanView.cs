@@ -49,11 +49,11 @@ internal sealed partial class MainForm
         grid.ColumnHeadersDefaultCellStyle.ForeColor = InkModern;
         grid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold);
         grid.ColumnHeadersHeight = 34;
-        grid.RowTemplate.Height = 33;
+        grid.RowTemplate.Height = 31;
         foreach (var (name, text, weight, minimum) in new[]
         {
-            ("Time", "時間", 15f, 100), ("Source", "來源", 20f, 130),
-            ("Barcode", "條碼 Barcode", 39f, 170), ("Result", "掃描結果", 12f, 82),
+            ("Time", "時間", 15f, 148), ("Source", "來源", 20f, 130),
+            ("Barcode", "條碼 Barcode", 39f, 170), ("Result", "掃描結果", 12f, 98),
             ("Delivery", "資料狀態", 27f, 180)
         })
             grid.Columns.Add(new DataGridViewTextBoxColumn
@@ -208,7 +208,9 @@ internal sealed partial class MainForm
         _stationInfo.Visible = _stationActive;
         _simulatorTools.Visible = test;
         _testTools.Visible = test || _stationActive;
-        if (_scanLayout != null) _scanLayout.RowStyles[0].Height = test || _stationActive ? LogicalToDeviceUnits(46) : 0;
+        // Match the fixed header and filter rows. At 144 DPI keep three complete scans in 820 × 600.
+        if (_scanLayout != null) _scanLayout.RowStyles[0].Height = test || _stationActive
+            ? Math.Max(46, _quickTest.Font.Height + 18) : 0;
         _simulate.Visible = _quickTest.Visible = test;
         _quickTest.Enabled = test && CanConfigureEdge;
         UpdateScanScope();
@@ -384,7 +386,8 @@ internal sealed partial class MainForm
             ? _recentScans.Count == 0 ? "尚無掃描紀錄" : "已暫停，保留最後畫面" : "收集中";
         string count = newCount == ScanDisplayLimit ? $"至少 {newCount}" : newCount.ToString();
         string view = _followScans.Checked ? "最新在上" : $"畫面已暫停 · 新增 {count} 筆";
-        _scanScope.Text = $"{activity}　|　{view}　|　最近 {ScanDisplayLimit} 筆範圍，顯示 {_scanGrid.Rows.Count} 筆";
+        string who = !_stationActive && _store?.OperatorId is { } id ? $"工號 {id}　|　" : "";
+        _scanScope.Text = $"{who}{activity}　|　{view}　|　最近 {ScanDisplayLimit} 筆範圍，顯示 {_scanGrid.Rows.Count} 筆";
         _scanScope.ForeColor = _scanDisplayError || !_followScans.Checked ? Warning : MutedModern;
     }
 

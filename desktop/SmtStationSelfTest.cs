@@ -174,7 +174,10 @@ internal static class SmtStationSelfTest
     private static async Task VerifySelection(StationInputs inputs, string[] directions, TcpListener? remote = null)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-        using var store = ScanStore.Preview(1500);
+        const string staff = "00123";
+        using var store = ScanStore.Preview(1500, staff);
+        static string? Operator(string payload) =>
+            JsonSerializer.Deserialize<JsonElement>(payload).GetProperty("scan").GetProperty("operator_id").GetString();
         var profiles = inputs.Config.ScannerProfiles;
         if (profiles.Count != directions.Length || inputs.Config.SyncEnabled || inputs.Config.Edge.MqttEnabled)
             throw new InvalidOperationException("Station source isolation failed");
@@ -232,6 +235,8 @@ internal static class SmtStationSelfTest
             var status = await Read();
             if (hello.GetProperty("mode").GetString() != (inputs.Production ? "mes" : "preview") ||
                 hello.GetProperty("mqttEnvironment").GetString() != "test" ||
+                hello.GetProperty("operator_id").GetString() != staff || server.LaunchUrl.Contains(staff) ||
+                hello.GetProperty("autoStart").GetBoolean() != inputs.Production ||
                 hello.GetProperty("operatorStart").GetBoolean() != inputs.Production ||
                 !status.GetProperty("any_connected").GetBoolean() || status.GetProperty("ports").GetArrayLength() != profiles.Count)
                 throw new InvalidOperationException("Active input count or mode incorrect");
@@ -250,7 +255,7 @@ internal static class SmtStationSelfTest
                 if (remote != null)
                 {
                     while (store.MqttCounts().Pending > 0) await Task.Delay(20, token);
-                    if (!received.TryDequeue(out var payload) || !payload.Contains(id!) || !payload.Contains("GOOD") ||
+                    if (!received.TryDequeue(out var payload) || !payload.Contains(id!) || !payload.Contains("GOOD") || Operator(payload) != staff ||
                         !received.IsEmpty || store.MqttCounts().Delivered != i + 1)
                         throw new InvalidOperationException("WebSocket and MQTT received different events");
                 }
@@ -258,7 +263,7 @@ internal static class SmtStationSelfTest
                 {
                     store.PrepareManagedDeliveries(mqtt, installation);
                     var delivery = store.DueManagedDeliveries().Single(x => x.EventId == id);
-                    if (!delivery.Payload.Contains("GOOD") || store.PrepareManagedDeliveries(mqtt, installation) != 0)
+                    if (!delivery.Payload.Contains("GOOD") || Operator(delivery.Payload) != staff || store.PrepareManagedDeliveries(mqtt, installation) != 0)
                         throw new InvalidOperationException("MES and SODA must use the same scan exactly once");
                 }
             }
@@ -267,7 +272,7 @@ internal static class SmtStationSelfTest
             {
                 await outbound.GetStream().WriteAsync("AFTER-CLOSE\n"u8.ToArray(), token);
                 while (store.MqttCounts().Delivered < profiles.Count + 1) await Task.Delay(20, token);
-                if (!received.Single().Contains("AFTER-CLOSE")) throw new InvalidOperationException("MQTT stopped with the page");
+                if (!received.Single().Contains("AFTER-CLOSE") || Operator(received.Single()) != staff) throw new InvalidOperationException("MQTT stopped with the page");
             }
         }
         finally

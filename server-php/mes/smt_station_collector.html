@@ -134,6 +134,7 @@ window.SmtPageInit = function () {
   var stationLocked = false;
   var operatorStart = false, initialized = false, entryTimer = null, stationReady = false;
   var operatorHint = Smt.el('operatorHint');
+  var collectorOperator = '', autoStartPending = false;
 
   // ---------- 站點鎖定 ----------
   function readSavedLock() {
@@ -154,10 +155,10 @@ window.SmtPageInit = function () {
     if (operatorStart) {
       // Never promote a preview selection, URL parameter or old operator into a live session.
       LOCK_KEY = 'smt_mes_station:' + location.pathname;
-      operatorEl.value = '';
+      operatorEl.value = collectorOperator;
       operatorEl.placeholder = '工號 + Enter';
     } else {
-      operatorEl.value = mode === 'mes' ? Smt.getOperator() : '';
+      operatorEl.value = collectorOperator || (mode === 'mes' ? Smt.getOperator() : '');
       if (query.get('line')) lineEl.value = query.get('line');
       if (query.get('station')) stationEl.dataset.lock = query.get('station');
     }
@@ -497,20 +498,30 @@ window.SmtPageInit = function () {
     if (operatorStart && canStart() && !operatorEl.disabled) operatorEl.focus();
   }
   function refreshControls() {
-    startButton.hidden = mode === 'preview' || (operatorStart && !armed);
+    // First login may arrive before the saved station, device status or foreground focus.
+    // Never auto-resume a paused or failed pass on a subsequent status heartbeat.
+    if (autoStartPending && canStart()) {
+      autoStartPending = false;
+      startPassing();
+      return;
+    }
+    startButton.hidden = mode === 'preview' || (operatorStart && !armed && (!collectorOperator || autoStartPending));
     lockBtn.hidden = operatorStart && (!stationLocked || !!armed);
     startButton.disabled = !armed && (mode !== 'mes' || !conn.system || !comStatus || !comStatus.any_connected || running);
-    startButton.textContent = armed ? '暫停過站' : '開始正式過站';
+    if (collectorOperator && !armed) startButton.disabled = !canStart();
+    startButton.textContent = armed ? '暫停過站' : collectorOperator ? '繼續過站' : '開始正式過站';
     modeText.textContent = armed ? '正式過站中' : mode === 'mes' ? (operatorStart ? 'MES 正式 · 尚未過站' : 'MES 正式 · 待確認') :
       mode === 'preview' ? 'MES 預覽 · 不過站' : '未連線 · 不過站';
     modeText.className = armed ? 'badge text-bg-danger' : 'badge text-bg-secondary';
     lockBtn.disabled = !!armed || running;
-    operatorEl.disabled = mode !== 'mes' || !!armed || running || (operatorStart && !canStart());
+    operatorEl.disabled = !!collectorOperator || mode !== 'mes' || !!armed || running || (operatorStart && !canStart());
     operatorHint.textContent = mode === 'preview' ? '只顯示條碼，不寫入 MES。' :
-      !operatorStart || mode !== 'mes' ? '' : armed ? '掃碼將寫入 MES。換班或變更站點請先暫停過站。' :
+      !operatorStart || mode !== 'mes' ? '' :
+      armed && collectorOperator ? '工號由 Collector 帶入。換班請在主程式暫停收集，再按繼續收集輸入新工號。' : armed ? '掃碼將寫入 MES。換班或變更站點請先暫停過站。' :
       running ? '正在等待上一筆結果，請勿掃碼。' :
       !stationReady || !stationEl.value ? '首次使用請選擇線別與站點。' :
       !comStatus || !comStatus.any_connected ? '等待掃描器連線。' :
+      collectorOperator ? (autoStartPending ? '請切回過站網頁。' : '請先核對上一筆結果，確認後按「繼續過站」。') :
       '請用鍵盤輸入本班工號並按 Enter，看到「正式過站中」後再掃碼。';
     pendingList.textContent = '等待送出 ' + waiting.length + ' 筆';
   }
@@ -529,13 +540,15 @@ window.SmtPageInit = function () {
   }
   function pause(reason) {
     cancelEntry();
-    if (operatorStart) operatorEl.value = '';
+    autoStartPending = false;
+    if (operatorStart) operatorEl.value = collectorOperator;
     armed = null;
     clearQueue(reason);
     refreshControls();
   }
   function startPassing() {
     if (!canStart()) return;
+    if (collectorOperator) operatorEl.value = collectorOperator;
     if ((!stationLocked && !operatorStart) || !operatorEl.value.trim()) {
       Smt.toast('請先鎖定站點、填入工號。', 'warning'); return;
     }
@@ -553,8 +566,9 @@ window.SmtPageInit = function () {
     refreshControls();
   }
   startButton.onclick = function () {
+    startButton.blur();
     if (armed) { pause('已暫停，請核對過站結果。'); focusOperator(); return; }
-    if (!operatorStart) startPassing();
+    if (!operatorStart || collectorOperator) startPassing();
   };
   function cancelEntry() {
     clearTimeout(entryTimer);
@@ -562,7 +576,7 @@ window.SmtPageInit = function () {
   }
   operatorEl.addEventListener('input', cancelEntry);
   operatorEl.addEventListener('keydown', function (event) {
-    if (!operatorStart || event.key !== 'Enter' || event.isComposing || event.repeat) return;
+    if (collectorOperator || !operatorStart || event.key !== 'Enter' || event.isComposing || event.repeat) return;
     event.preventDefault();
     if (!canStart() || !operatorEl.value.trim()) return;
     cancelEntry();
@@ -607,7 +621,7 @@ window.SmtPageInit = function () {
     var now = Date.now();
     var invalid = !code || scan.noRead || code.toUpperCase() === 'NOREAD' || !code.split(',')[0].trim();
     if (!armed) {
-      if (operatorStart && /^USB /.test(scan.port || '')) {
+      if (!collectorOperator && operatorStart && /^USB /.test(scan.port || '')) {
         cancelEntry();
         operatorEl.value = '';
         focusOperator();
@@ -656,6 +670,13 @@ window.SmtPageInit = function () {
       if (data.type === 'ready') {
         if (data.mode !== 'preview' && data.mode !== 'mes') { channel.close(); return; }
         operatorStart = data.mode === 'mes' && data.operatorStart === true;
+        if (data.operator_id != null && (typeof data.operator_id !== 'string' ||
+            !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(data.operator_id))) {
+          pause('工號格式不符，請重新登入 Collector。'); channel.close(); return;
+        }
+        collectorOperator = data.operator_id || '';
+        autoStartPending = !initialized && operatorStart && !!collectorOperator && data.autoStart === true;
+        if (operatorStart || collectorOperator) operatorEl.value = collectorOperator;
         Smt.el('routeInfo').textContent = data.mqttEnvironment ?
           '同步收碼 · MQTT ' + (data.mqttEnvironment === 'test' ? '測試' : '正式') +
           '環境。收碼狀態請看桌面，MES 僅在本頁顯示「正式過站中」且位於前景時送出。' :
@@ -667,7 +688,7 @@ window.SmtPageInit = function () {
         var justConnected = !comStatus || !comStatus.any_connected;
         lastStatus = Date.now(); setComStatus(data);
         if (armed && !data.any_connected) pause('設備已離線。');
-        else if (operatorStart && !data.any_connected) { cancelEntry(); operatorEl.value = ''; }
+        else if (operatorStart && !data.any_connected) { cancelEntry(); operatorEl.value = collectorOperator; }
         refreshControls();
         if (justConnected) focusOperator();
       } else if (data.type === 'scan') {
@@ -676,6 +697,7 @@ window.SmtPageInit = function () {
     };
     channel.onclose = function () {
       var wasLive = !!armed || running;
+      collectorOperator = ''; operatorEl.value = '';
       mode = ''; setSystemStatus(false);
       pause(wasLive ? '連線中斷，請核對最後送出的一筆。重連後須重新啟用。' : '');
       Smt.el('scannerConnHint').textContent = '未連線。若已重啟收集，請關閉本頁，再由 Data Collector 開啟過站網頁。';
@@ -729,7 +751,7 @@ window.SmtPageInit = function () {
     var dirText = scanLabel(meta);
     var station = stationEl.value;
     var side = sideEl.value;
-    var operatorId = operatorEl.value.trim();
+    var operatorId = collectorOperator || operatorEl.value.trim();
     if (!barcode) { return; }
     if (!station) { Smt.toast('請先選擇站點', 'warning'); stationEl.focus(); return; }
     if (!operatorId) { Smt.toast('請輸入工號', 'warning'); operatorEl.focus(); return; }
@@ -819,7 +841,7 @@ window.SmtPageInit = function () {
   // ---------- 事件綁定 ----------
   function resetOperator() {
     cancelEntry();
-    if (operatorStart) operatorEl.value = '';
+    if (operatorStart) operatorEl.value = collectorOperator;
   }
   lineEl.addEventListener('change', function () { resetOperator(); loadStations(); });
   stationEl.addEventListener('change', function () {

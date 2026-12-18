@@ -23,7 +23,41 @@ internal sealed partial class MainForm
             var mqtt = new Settings { Edge = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true, TestMode = false } };
             form.ShowInTaskbar = false;
             form.Show();
-            form._store = ScanStore.Preview(1500);
+            using (var entry = new OperatorEntryDialog("MES 正式過站　＋　MQTT 正式"))
+            {
+                entry.Show(form);
+                var field = (TextBox)entry.Controls.Find("OperatorId", true).Single();
+                AssertScanView(field.Text == "" && !OperatorEntryDialog.Valid(" ") && !OperatorEntryDialog.Valid("X\n")
+                    && OperatorEntryDialog.Valid("00123") && OperatorEntryDialog.Valid("A-52"), "Operator validation");
+                field.Text = "PRODUCT";
+                entry.AcceptButton!.PerformClick();
+                entry.RejectScan();
+                AssertScanView(entry.OperatorId == null && field.Text == "", "A product scan accepted as staff ID");
+                field.Text = "00123";
+                entry.PerformLayout();
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } folder)
+                {
+                    using var shot = new Bitmap(entry.Width, entry.Height);
+                    entry.DrawToBitmap(shot, new Rectangle(Point.Empty, shot.Size));
+                    shot.Save(Path.Combine(folder, "operator-entry.png"));
+                }
+                entry.CancelButton!.PerformClick();
+                AssertScanView(entry.OperatorId == null, "Cancelled operator was retained");
+            }
+            using (var login = new OperatorEntryDialog("MES 正式過站"))
+            using (var timeout = new System.Windows.Forms.Timer { Interval = 4000 })
+            {
+                timeout.Tick += (_, _) => login.Close();
+                login.Shown += (_, _) =>
+                {
+                    timeout.Start();
+                    login.Controls.Find("OperatorId", true).Single().Text = " 00123 ";
+                    login.AcceptButton!.PerformClick();
+                };
+                AssertScanView(login.ShowDialog(form) == DialogResult.OK && login.OperatorId == "00123",
+                    "Operator confirmation must preserve leading zeros");
+            }
+            form._store = ScanStore.Preview(1500, "00123");
             var store = form._store;
             store.SetDeviceState(id, "connected");
             store.Save("OTHER"u8.ToArray(), id, "serial:COM4");
@@ -74,7 +108,7 @@ internal sealed partial class MainForm
                 Application.DoEvents();
                 form.ShowStationLink(true, true);
                 form.AssertScanHeaderViewport();
-                AssertScanView(!form._simulatorTools.Visible && form._stationInfo.Text.Contains("輸入工號") &&
+                AssertScanView(!form._simulatorTools.Visible && form._stationInfo.Text.Contains("工號 00123") &&
                     form._testTools.GetChildAtPoint(new Point(16, 12)) == form._stationInfo,
                     "MES connection status obscured by simulator controls");
                 AssertScanView(grid.DisplayedRowCount(false) >= 3, "Station scan grid clipped");

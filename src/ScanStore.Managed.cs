@@ -74,7 +74,7 @@ public sealed partial class ScanStore
             using (var read = _db.CreateCommand())
             {
                 read.CommandText = """
-                    SELECT s.id,s.event_id,s.device_id,s.barcode,s.received_at_utc,s.raw_hex,s.source_address,s.is_duplicate,s.is_no_read
+                    SELECT s.id,s.event_id,s.device_id,s.barcode,s.received_at_utc,s.raw_hex,s.source_address,s.is_duplicate,s.is_no_read,s.operator_id
                     FROM scans s
                     WHERE s.id>$after AND NOT EXISTS(SELECT 1 FROM managed_outbox o WHERE o.event_id=s.event_id)
                       AND NOT EXISTS(SELECT 1 FROM mqtt_delivered m WHERE m.event_id=s.event_id)
@@ -86,7 +86,8 @@ public sealed partial class ScanStore
                 {
                     through = rows.GetInt64(0);
                     events.Add(new UploadEvent(rows.GetString(1), rows.GetString(2), rows.GetString(3),
-                        rows.GetString(4), rows.GetString(5), rows.GetString(6), rows.GetInt64(7) != 0, rows.GetInt64(8) != 0));
+                        rows.GetString(4), rows.GetString(5), rows.GetString(6), rows.GetInt64(7) != 0, rows.GetInt64(8) != 0,
+                        rows.IsDBNull(9) ? null : rows.GetString(9)));
                 }
             }
             // This in-memory cursor is only an optimization. Restart reconstructs it
