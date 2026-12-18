@@ -298,8 +298,8 @@ class Publisher:
         name = "正式版" if stable else "測試版"
         label = f"{name} v{m['version']}"
         destination = f"{server}/{self.settings['Repository']}"
-        warning = ("這會更新正式站的穩定通道。已完成現場驗收，確定升正式版嗎？" if stable
-                   else "只會更新測試通道。確定發布嗎？")
+        warning = ("會再次驗證 install-pki ZIP 並更新穩定通道。已完成現場驗收，確定升正式版嗎？" if stable
+                   else "會自動附上並驗證 install-pki ZIP，只更新測試通道。確定發布嗎？")
         if not messagebox.askyesno(label, f"{destination}\n{label}  ·  CI #{m['build']}\n"
                                   f"SHA-256\n{m['sha256']}\n\n{warning}", default="no",
                                   icon="warning" if stable else "question", parent=self.root):
@@ -311,7 +311,7 @@ class Publisher:
         self.approved.set(False)
 
         def complete(_):
-            self.status.configure(text=f"{label} 已發布，已核對 Gitea 附件與通道清單。")
+            self.status.configure(text=f"{label} 已發布，已核對安裝檔、install-pki ZIP 與通道清單。")
 
         self.run(f"正在發布及回讀 {label}，請勿關閉視窗…",
                  lambda: publish(self.settings, token.strip(), self.package, stable), complete, publishing=True)

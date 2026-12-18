@@ -9,6 +9,16 @@
 3. 讓 Gitea 的 `ROOT_URL` 與 Caddy 對外 HTTPS 入口一致，包含連接埠、子路徑和結尾斜線。設定上傳大小、附件類型與代理逾時，允許安裝檔及 multipart 額外空間。Collector 上限是 256 MiB。同步工具和桌面程式優先使用 Release API 的附件 UUID，從設定的 HTTPS 入口下載 `/attachments/{uuid}`。代理也需允許此路徑。若附件沒有 UUID 才檢查 `browser_download_url`，只接受同一 HTTPS 入口的核准路徑。Gitea 必須能從同一入口提供附件，外部物件儲存的跨站重新導向會被拒絕。
 4. 匯入工作站需有 Python 3.10 以上，無第三方套件。透過受控環境設定 `GITEA_URL`（HTTPS 入口）、`GITEA_REPO`（`owner/repo`）及發布者的 `GITEA_TOKEN`。若使用內部 CA，另設 `GITEA_CA` 指向核准的 PEM 檔。內網資料與權杖均不需提供給外部建置服務。
 
+## 正式站憑證附件
+
+從 v2.16.0 起，Gitea 版本頁另附 `SODA-P3-install-pki.zip`。首次設定 SODA 正式站時，解壓縮整包，使用執行 Collector 的 Windows 帳號雙擊 `install-pki.cmd`。確認兩張 CA 都顯示 `[PASS]`。腳本驗證後將公開憑證放到 `%LOCALAPPDATA%\HF811Collector\pki`。Collector 自動更新只下載 EXE，不會執行這份腳本或變更 SODA 環境。
+
+圖形介面與命令列共用以下流程，GitHub Actions 安裝包格式不變。
+
+- 同步測試版時，若目標 Release 尚無 ZIP，工具會依序從目前測試、穩定通道指向的其他版本尋找附件。取得後比對 `tools/gitea_updates.py` 的 `PKI_SHA256`，再附到新版本並回下載驗證。重試時會核對已存在的附件，不重複上傳或覆寫。
+- 升正式版時再次下載核對同一份 ZIP。缺件、重名、來源不可信或雜湊不符都會停止更新通道。若上傳中斷，先檢查 Gitea 版本頁，再以原始建置重新同步測試版。
+- 新倉庫或原附件遺失時，可以將發布工作站的 `GITEA_PKI_ZIP` 設為核准 ZIP 的完整路徑，再啟動發布工具。使用原始 ZIP，重新壓縮會改變摘要。憑證或腳本換版時，先核對兩張公開 CA、安裝腳本與檔案清單，審核更新 `PKI_SHA256`，以該環境變數提供新 ZIP，發布新版本後移除變數。不要從個人憑證目錄打包，禁止夾帶私鑰、權杖或站點設定。
+
 ## Windows 圖形介面（建議）
 
 1. 在發布電腦雙擊專案根目錄的 **發布更新.cmd**。需要含 Tk 的 Python 3.10 以上版本。可直接將 GitHub Actions 的安裝包 ZIP 拖到這個檔案上。
