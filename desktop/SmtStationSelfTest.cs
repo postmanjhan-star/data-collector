@@ -74,6 +74,12 @@ internal static class SmtStationSelfTest
             saved.AutoOpen = true;
             saved.Destination = "mqtt";
             if (saved.ResumeMes) throw new Exception("MQTT is not MES");
+            if (saved.ResumeOnLaunch) throw new Exception("Legacy MQTT draft cannot auto-send");
+            saved.AutoCollect = true;
+            if (!saved.ResumeOnLaunch) throw new Exception("Confirmed MQTT settings must resume");
+            saved.Destination = "preview";
+            if (!saved.ResumeOnLaunch || saved.RestoreUsb(original, new[] { scanner }).Production)
+                throw new Exception("Preview must not resume as production");
             var current = UnifiedDeviceModel.Clone(preview);
             current.Edge!.Devices.Clear();
             current.Edge.Devices.Add(new EdgeScannerProfile { DeviceId = "LINE-A", Endpoint = scanner, Framing = "tab" });
@@ -191,7 +197,7 @@ internal static class SmtStationSelfTest
         var server = new SmtStationServer(inputs, store, mqtt.Edge.TestMode);
         var token = stop.Token;
         var worker = remote == null ? server.RunAsync(token, 0) :
-            StationSessionDialog.RunSessionAsync(server, inputs, mqtt, store, token, 0);
+            StationRuntime.RunSessionAsync(server, inputs, mqtt, store, token, 0);
         try
         {
             while (!server.IsReady)

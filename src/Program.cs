@@ -213,8 +213,10 @@ public sealed partial class ScanStore : IDisposable
 
     public ScanStore(string path, int dedupWindowMs, string noRead) : this(path, dedupWindowMs, noRead, false) { }
 
+    private readonly bool _memory;
     private ScanStore(string path, int dedupWindowMs, string noRead, bool memory)
     {
+        _memory = memory;
         if (!memory) Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -279,7 +281,7 @@ public sealed partial class ScanStore : IDisposable
                 foreach (var stale in _recent.Where(x => now - x.Value > _dedupMs).Select(x => x.Key).ToArray())
                     _recent.Remove(stale);
             }
-            AppLog.WriteLine($"[{DateTime.Now:HH:mm:ss}] {(noRead ? "NO_READ" : dupe ? "DUPLICATE" : "ACCEPTED"),-9} {device} {barcode} ({source})");
+            if (!_memory) AppLog.WriteLine($"[{DateTime.Now:HH:mm:ss}] {(noRead ? "NO_READ" : dupe ? "DUPLICATE" : "ACCEPTED"),-9} {device} {barcode} ({source})");
         }
     }
     public object Stats()

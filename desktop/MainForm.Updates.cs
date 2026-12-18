@@ -162,7 +162,7 @@ internal sealed partial class MainForm
 
     private void ShowUpdateCenter()
     {
-        if (_closingForReal || _stationActive) return;
+        if (_closingForReal) return;
         bool supported = ReleaseUpdater.SupportsInPlace;
         using var dialog = new Form
         {
@@ -220,7 +220,7 @@ internal sealed partial class MainForm
             install.Enabled = !_updating && _available != null && CanMaintainData;
             hint.Text = !supported
                 ? "所有使用者、自訂路徑或以系統管理員執行時，只提供通知。請由 IT 以相同範圍安裝。"
-                : !CanMaintainData ? "收集或維護中。要立即安裝，請先停止收集、模擬與同步作業。"
+                : !CanMaintainData ? "收集或維護中。要立即安裝，請先暫停收集，停止模擬與同步作業。"
                 : _updateMode == UpdateMode.Startup
                     ? "下次開啟時可選擇更新並重開或稍後再說。收集及 MES 過站期間不檢查、不重開。"
                 : _updateMode == UpdateMode.OnExit
@@ -264,7 +264,7 @@ internal sealed partial class MainForm
         install.Click += async (_, _) =>
         {
             if (_available is null || _updating || !CanMaintainData) return;
-            if (!ConfirmMaintenance(dialog, "確認更新", $"安裝 {_available.Version} 並重開程式？請先確認已儲存設定。\n更新完成後請自行啟動收集。")) return;
+            if (!ConfirmMaintenance(dialog, "確認更新", $"安裝 {_available.Version} 並重開程式？請先確認已儲存設定。\n更新完成後會依已儲存的設定恢復收集。")) return;
             await CheckReleaseAsync(true);
             if (dialog.IsDisposed || !dialog.Visible || _staged == null || !CanMaintainData) return;
             _installNow = true;

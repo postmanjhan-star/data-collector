@@ -14,6 +14,17 @@ internal sealed partial class MainForm
     private bool CanConfigureEdge => _collectorCts is null && _simulatorCts is null &&
         !_stopping && !_maintenanceBusy && !_receiverProbeBusy;
 
+    private void ResumeAfterMqttSetup()
+    {
+        if (!_pendingMqttSetup || _edge?.MqttEnabled != true) return;
+        // Start after the settings dialog has released the collector mutex.
+        BeginInvoke((Action)(() =>
+        {
+            if (_pendingMqttSetup && CanMaintainData && !_editingStation)
+                StartCollector(useSaved: true);
+        }));
+    }
+
     private void ShowSodaEnrollment()
     {
         if (!CanConfigureEdge) return;
@@ -41,6 +52,7 @@ internal sealed partial class MainForm
             ApplyEnvironmentSettings();
             UpdateButtons();
             RefreshTransportHint();
+            ResumeAfterMqttSetup();
             AppendLog($"[SODA] 已透過 Enrollment Code 完成自動納管（{dialog.EnrolledEdge.MqttUsername} @ {dialog.EnrolledEdge.MqttHost}:{dialog.EnrolledEdge.MqttPort}）。");
         }
         catch (Exception ex) { ReportError("SODA 設備註冊失敗", ex); }
@@ -96,6 +108,7 @@ internal sealed partial class MainForm
             MessageBox.Show(this, "已儲存設備設定與 MQTT 帳密。");
             UpdateButtons();
             RefreshTransportHint();
+            ResumeAfterMqttSetup();
         }
         catch (Exception ex) { ReportError("SODA 設定未完成", ex); }
     }

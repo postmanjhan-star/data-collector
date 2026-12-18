@@ -9,7 +9,7 @@
     <AssemblyName>HF811Collector.Desktop</AssemblyName>
     <GenerateRepositoryUrlAttribute>false</GenerateRepositoryUrlAttribute>
     <EnableSourceLink>false</EnableSourceLink>
-    <Version>2.13.1</Version>
+    <Version>2.14.0</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

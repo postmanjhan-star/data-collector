@@ -187,7 +187,7 @@ internal sealed class SmtStationServer
     // The shared MQTT database can also contain scans from other workstations or devices.
     internal string? ScanSource(RecentScan scan)
     {
-        if (!_ports.TryGetValue(scan.DeviceId, out var input) || !input.Matches(scan.SourceAddress)) return null;
+        if (!_ports.TryGetValue(scan.DeviceId, out var input) || (_store != null && !input.Matches(scan.SourceAddress))) return null;
         return $"{Direction(input)} · {input.Label}";
     }
 

@@ -17,6 +17,9 @@ internal sealed class StationChoices
 {
     public string Destination { get; set; } = "preview";
     public bool AutoOpen { get; set; } = true;
+    // A pre-2.14 preview or MQTT draft did not consent to sending data at launch.
+    public bool AutoCollect { get; set; }
+    internal bool ResumeOnLaunch => ResumeMes || (AutoCollect && Destination is "preview" or "mqtt");
     public bool KeepOthers { get; set; } = true;
     // Null on older profiles and MES-only sessions. The MES mode never selects a broker.
     public bool? MqttTestMode { get; set; }
@@ -57,13 +60,15 @@ internal sealed class StationChoices
 
     internal UsbStation RestoreUsb(CollectorOptions options, IEnumerable<string> connected)
     {
-        if (!ResumeMes || Source != "USB" || string.IsNullOrEmpty(UsbEndpoint) ||
+        if (Source == "USB" && Destination == "preview" && string.IsNullOrEmpty(UsbEndpoint) && MqttTestMode == null)
+            return new(SmtStationServer.ValidatePage(Url).AbsoluteUri, "手動預覽", null, "enter", false);
+        if (Destination is not ("mes" or "preview") || Source != "USB" || string.IsNullOrEmpty(UsbEndpoint) ||
             !LocalScannerDiscovery.IsBarcodeScanner(UsbEndpoint) ||
             !connected.Contains(UsbEndpoint, StringComparer.OrdinalIgnoreCase) ||
             UsbFraming is not ("enter" or "tab") || UsbRole is not ("manual" or "top" or "bottom"))
             throw new InvalidOperationException("原本的 USB 掃描器未連線或已變更。請在「掃描與傳送設定」重新確認。");
         var profile = CollectorBinding.Usb(options, UsbEndpoint, UsbRole, UsbFraming);
-        return new(SmtStationServer.ValidatePage(Url).AbsoluteUri, profile.DeviceId, UsbEndpoint, UsbFraming, true, UsbRole);
+        return new(SmtStationServer.ValidatePage(Url).AbsoluteUri, profile.DeviceId, UsbEndpoint, UsbFraming, Destination == "mes", UsbRole);
     }
 }
 

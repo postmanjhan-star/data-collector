@@ -301,7 +301,7 @@ internal sealed partial class MainForm
             var value = ReadForm();
             if (value.Edge is { MqttEnabled: true })
             {
-                if (_collectorCts != null) throw new InvalidOperationException("請先停止收集再測試 MQTT 設定");
+                if (_collectorCts != null) throw new InvalidOperationException("請先暫停收集再測試 MQTT 設定");
                 var cfg = value.ToCore();
                 cfg.Edge.Validate(cfg);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));

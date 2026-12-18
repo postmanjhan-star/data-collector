@@ -12,6 +12,12 @@ internal sealed partial class MainForm
     private readonly Button _settingsMenuButton = MButton("設定 ▾", BlueModern, true);
     private readonly Button _backToScans = MButton("← 返回掃描清單", BlueModern, true);
     private readonly Button _quickTest = MButton("準備離線測試", BlueModern, true);
+    private readonly TableLayoutPanel _simulatorTools = new()
+    {
+        Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+        GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty,
+        BackColor = Color.FromArgb(255, 245, 221)
+    };
     private readonly Panel _testTools = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly TableLayoutPanel _latestDevices = new()
     {
@@ -63,7 +69,7 @@ internal sealed partial class MainForm
     private readonly ComboBox _scanSource = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "篩選掃描來源" };
     private readonly CheckBox _followScans = new() { Text = "跟隨最新", Checked = true, Dock = DockStyle.Fill, AutoSize = false, AccessibleName = "自動跟隨最新條碼" };
     private readonly Button _latestScansButton = MButton("回到最新", BlueModern, true);
-    private readonly Label _scanScope = MLabel("啟動收集後顯示條碼", 9, false, MutedModern);
+    private readonly Label _scanScope = MLabel("收集後顯示條碼", 9, false, MutedModern);
     private readonly Label _scanTotals = MLabel("", 8.5f, false, MutedModern);
     private readonly TextBox _selectedBarcode = new()
     {
@@ -106,12 +112,7 @@ internal sealed partial class MainForm
         _scanLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
         page.Controls.Add(_scanLayout);
 
-        var tools = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-            GrowStyle = TableLayoutPanelGrowStyle.FixedSize, Margin = Padding.Empty,
-            BackColor = Color.FromArgb(255, 245, 221)
-        };
+        var tools = _simulatorTools;
         tools.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
@@ -126,6 +127,7 @@ internal sealed partial class MainForm
         tools.Controls.Add(_simulate, 1, 0);
         tools.Controls.Add(_quickTest, 2, 0);
         _testTools.Controls.Add(tools);
+        _testTools.Controls.Add(_stationInfo);
         _scanLayout.Controls.Add(_testTools, 0, 0);
         _latestDevices.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _scanLayout.Controls.Add(_latestDevices, 0, 1);
@@ -198,17 +200,17 @@ internal sealed partial class MainForm
 
     private void RefreshOperatorMode()
     {
-        bool test = _edge?.TestMode == true;
-        _environmentBadge.Text = _edge is null ? "模式未設定" :
-            (_edge.IsManaged ? "SODA" : _edge.MqttEnabled ? "MQTT" : "收集") + (test ? " 測試" : " 正式");
-        _environmentBadge.ForeColor = test || _edge is null ? Warning : BlueModern;
-        _testTools.Visible = test;
-        if (_scanLayout != null) _scanLayout.RowStyles[0].Height = test ? LogicalToDeviceUnits(46) : 0;
+        var edge = _stationActive ? _activeEdgeConfig?.Edge : _edge;
+        bool test = !_stationActive && edge?.TestMode == true;
+        _environmentBadge.Text = edge == null ? (_stationActive ? _stationProduction ? "MES 正式" : "MES 預覽" : "模式未設定") :
+            (edge.IsManaged ? "SODA" : edge.MqttEnabled ? "MQTT" : "收集") + (edge.TestMode ? " 測試" : " 正式");
+        _environmentBadge.ForeColor = edge?.TestMode == true || (edge == null && !_stationProduction) ? Warning : BlueModern;
+        _stationInfo.Visible = _stationActive;
+        _simulatorTools.Visible = test;
+        _testTools.Visible = test || _stationActive;
+        if (_scanLayout != null) _scanLayout.RowStyles[0].Height = test || _stationActive ? LogicalToDeviceUnits(46) : 0;
         _simulate.Visible = _quickTest.Visible = test;
         _quickTest.Enabled = test && CanConfigureEdge;
-        _start.Visible = _collectorCts is null;
-        _stop.Visible = _collectorCts != null;
-        if (_stop.Visible) _stop.BringToFront(); else _start.BringToFront();
         UpdateScanScope();
     }
 
@@ -261,7 +263,15 @@ internal sealed partial class MainForm
     private string ScanSourceCaption(string deviceId)
     {
         var profile = _displayProfiles.FirstOrDefault(p => p.DeviceId == deviceId);
-        return profile is null ? deviceId : $"{RoleLabel(profile.Role)} · {deviceId}";
+        if (profile == null) return deviceId;
+        var station = _stationProfiles?.FirstOrDefault(p => p.DeviceId.Trim() == deviceId);
+        string label = station?.Transport switch
+        {
+            "serial" => station.Host,
+            "tcp-connect" or "tcp-listen" => $"{station.Host}:{station.Port}",
+            _ => deviceId
+        };
+        return $"{RoleLabel(profile.Role)} · {label}";
     }
 
     private void RefreshScanSourceFilter()
@@ -289,14 +299,17 @@ internal sealed partial class MainForm
         if (_store is null) return;
         // Seed at most two low-frequency devices once, never rescan their history on each timer tick.
         foreach (string deviceId in _latestDeviceControls.Keys)
-            if (_store.RecentScans(1, deviceId).FirstOrDefault() is { } scan) _latestByDevice[deviceId] = scan;
+            if (_store.RecentScans(1, deviceId).FirstOrDefault() is { } scan && MatchesCurrentStation(scan)) _latestByDevice[deviceId] = scan;
         RefreshScanFeed();
     }
+
+    private bool MatchesCurrentStation(RecentScan scan) =>
+        !_stationActive || _stationServer?.ScanSource(scan) != null;
 
     private void RefreshScanFeed()
     {
         if (_store is null) return;
-        _recentScans = _store.RecentScans(ScanDisplayLimit);
+        _recentScans = _store.RecentScans(ScanDisplayLimit).Where(MatchesCurrentStation).ToArray();
         _scanDisplayError = false;
         foreach (var group in _recentScans.Where(s => _latestDeviceControls.ContainsKey(s.DeviceId)).GroupBy(s => s.DeviceId))
             _latestByDevice[group.Key] = group.First();
@@ -309,6 +322,14 @@ internal sealed partial class MainForm
             UpdateLatestDevices();
         }
         UpdateScanScope();
+        if (_stationActive)
+        {
+            _scanTotals.Text = _activeEdgeConfig != null
+                ? $"{_overviewSyncDetail.Text}　|　{_overviewSync.Text}"
+                : _stationProduction ? $"本機掃碼 {_total.Text} 筆　·　重複 {_duplicates.Text}　·　讀取失敗 {_noReads.Text}"
+                    : "僅預覽，關閉後不保留條碼。";
+            return;
+        }
         _scanTotals.Text = $"本機資料庫：共 {_total.Text} 筆 · 有效 {_accepted.Text} · 重複 {_duplicates.Text} · 讀取失敗 {_noReads.Text}　 |　{_overviewSync.Text}";
     }
 
@@ -316,8 +337,7 @@ internal sealed partial class MainForm
     {
         foreach (var (id, controls) in _latestDeviceControls)
         {
-            var profile = _displayProfiles.FirstOrDefault(p => p.DeviceId == id);
-            string prefix = profile == null ? id : $"{RoleLabel(profile.Role)} · {id}";
+            string prefix = ScanSourceCaption(id);
             if (_latestByDevice.TryGetValue(id, out var latest))
             {
                 controls.Heading.Text = $"{prefix}　{LocalScanTime(latest)} · {ScanResultLabel(latest)}";
@@ -337,6 +357,12 @@ internal sealed partial class MainForm
     {
         _recentScans = _shownScans = Array.Empty<RecentScan>();
         _scanSettingsSnapshot = null;
+        if (!_stationActive && _stationProfiles != null)
+        {
+            _stationProfiles = null;
+            _stationProduction = false;
+            UpdateConnectionLine();
+        }
         _latestByDevice.Clear();
         _scanDisplayError = false;
         _followScans.Checked = true;
@@ -355,7 +381,7 @@ internal sealed partial class MainForm
     {
         int newCount = _recentScans.Count(s => s.Id > (_shownScans.FirstOrDefault()?.Id ?? 0));
         string activity = _scanDisplayError ? "查詢失敗，顯示上次快照" : _collectorCts is null
-            ? _recentScans.Count == 0 ? "尚無掃描紀錄" : "已停止，保留最後畫面" : "收集中";
+            ? _recentScans.Count == 0 ? "尚無掃描紀錄" : "已暫停，保留最後畫面" : "收集中";
         string count = newCount == ScanDisplayLimit ? $"至少 {newCount}" : newCount.ToString();
         string view = _followScans.Checked ? "最新在上" : $"畫面已暫停 · 新增 {count} 筆";
         _scanScope.Text = $"{activity}　|　{view}　|　最近 {ScanDisplayLimit} 筆範圍，顯示 {_scanGrid.Rows.Count} 筆";
@@ -394,6 +420,13 @@ internal sealed partial class MainForm
         return "已存本機 · 未啟用同步";
     }
 
+    private string DeliveryText(RecentScan scan)
+    {
+        if (_stationProfiles == null) return ScanDeliveryLabel(scan, _scanSettingsSnapshot);
+        if (_scanSettingsSnapshot?.Edge.MqttEnabled != true) return _stationProduction ? "已存本機" : "僅預覽";
+        return ScanDeliveryLabel(scan, _scanSettingsSnapshot).Replace("已存本機 · ", "");
+    }
+
     private void RenderScanRows()
     {
         if (_scanGrid.Columns.Count == 0) return;
@@ -410,7 +443,7 @@ internal sealed partial class MainForm
             foreach (var scan in rows)
             {
                 int index = _scanGrid.Rows.Add(LocalScanTime(scan), ScanSourceCaption(scan.DeviceId),
-                    scan.IsNoRead ? "—（未讀到條碼）" : scan.Barcode, ScanResultLabel(scan), ScanDeliveryLabel(scan, _scanSettingsSnapshot));
+                    scan.IsNoRead ? "—（未讀到條碼）" : scan.Barcode, ScanResultLabel(scan), DeliveryText(scan));
                 var row = _scanGrid.Rows[index];
                 row.Tag = scan;
                 row.Cells["Barcode"].ToolTipText = scan.IsNoRead ? "設備回傳：" + scan.Barcode : scan.Barcode;
@@ -424,7 +457,7 @@ internal sealed partial class MainForm
             {
                 int selected = _followScans.Checked ? 0 : Array.FindIndex(rows, s => s.Id == selectedId);
                 _scanGrid.CurrentCell = _scanGrid.Rows[Math.Max(0, selected)].Cells["Barcode"];
-                _scanGrid.FirstDisplayedScrollingRowIndex = 0;
+                if (_scanGrid.DisplayedRowCount(true) > 0) _scanGrid.FirstDisplayedScrollingRowIndex = 0;
             }
         }
         finally { _scanGrid.ResumeLayout(); _renderingScans = false; }
@@ -439,7 +472,7 @@ internal sealed partial class MainForm
         _copyBarcode.Enabled = scan is { IsNoRead: false };
         _selectedScanInfo.Text = scan is null
             ? "選取一筆查看完整條碼；雙擊可開啟詳情。"
-            : $"{ScanSourceCaption(scan.DeviceId)} · {LocalScanTime(scan)} · {ScanResultLabel(scan)} · {ScanDeliveryLabel(scan, _scanSettingsSnapshot)}";
+            : $"{ScanSourceCaption(scan.DeviceId)} · {LocalScanTime(scan)} · {ScanResultLabel(scan)} · {DeliveryText(scan)}";
         _selectedScanInfo.UseMnemonic = false;
     }
 
@@ -461,7 +494,7 @@ internal sealed partial class MainForm
             scan.IsNoRead ? "讀取失敗；設備原始回傳：" + scan.Barcode : "完整條碼：" + scan.Barcode,
             "來源：" + ScanSourceCaption(scan.DeviceId), "端點：" + scan.SourceAddress,
             "接收時間（UTC）：" + scan.ReceivedAtUtc, "掃描結果：" + ScanResultLabel(scan),
-            "資料狀態：" + ScanDeliveryLabel(scan, _scanSettingsSnapshot), "事件 ID：" + scan.EventId,
+            "資料狀態：" + DeliveryText(scan), "事件 ID：" + scan.EventId,
             "同步訊息：" + (scan.LastSyncError ?? "—"),
             "掃描與傳送確認不代表完成過站或扣料。"
         });

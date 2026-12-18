@@ -12,14 +12,8 @@ internal static class Program
         try
         {
             ApplicationConfiguration.Initialize();
-            if (args is ["--smt-usb-preview", var scanner])
-            {
-                using var guard = new Mutex(false, "HF811Collector-Collector", out bool free);
-                if (!free) throw new InvalidOperationException("請先停止收集，再啟動獨立 USB 網頁測試。");
-                using var preview = new StationSessionDialog(UsbStation.Preview(ConfigFile.Load(), scanner), null, autoOpen: false);
-                Application.Run(preview);
-                return 0;
-            }
+            var preview = args is ["--smt-usb-preview", var scanner]
+                ? UsbStation.Preview(ConfigFile.Load(), scanner) : null;
             if (smokeTest)
             {
                 string template = Path.Combine(AppContext.BaseDirectory, "config.default.json");
@@ -50,7 +44,7 @@ internal static class Program
             }
 
             bool background = args.Any(x => x is "--background" or "--minimized");
-            using var main = new MainForm(background);
+            using var main = new MainForm(background, previewOnly: preview);
             Application.Run(main);
             mutex.Dispose();
             if (main.InstallAfterExit is { } release)

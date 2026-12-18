@@ -75,26 +75,29 @@ internal sealed partial class MainForm
             Name = "CollectorActions", Dock = DockStyle.Fill, Size = new Size(116, 46),
             MinimumSize = Size.Empty, Margin = new Padding(0, 6, 8, 6)
         };
-        PrepareAction(_start, "啟動收集", BlueModern);
-        PrepareAction(_stop, "停止收集", Color.FromArgb(72, 91, 115));
-        _start.Margin = _stop.Margin = Padding.Empty;
-        _start.Click += (_, _) => StartCollector();
-        _stop.Click += async (_, _) => await StopCollectorAsync();
-        actions.Controls.AddRange(new Control[] { _start, _stop });
+        PrepareAction(_toggle, "繼續收集", BlueModern);
+        _toggle.Name = "PauseResumeCollection";
+        _toggle.Margin = Padding.Empty;
+        _toggle.Click += async (_, _) => await ToggleCollectionAsync();
+        actions.Controls.Add(_toggle);
         header.Controls.Add(actions, 3, 0);
         _settingsMenuButton.Name = "SettingsMenuAction";
         _settingsMenuButton.Margin = new Padding(0, 6, 0, 6);
         var menu = new ContextMenuStrip();
-        var station = menu.Items.Add("掃描與傳送設定", null, (_, _) =>
-        {
-            if (_stationServer?.IsReady == true) OpenStation();
-            else ConfigureStation();
-        });
+        var station = menu.Items.Add("掃描與傳送設定", null, async (_, _) => await ConfigureStationAsync());
         station.Name = "SmtStationSettings";
+        var reopen = menu.Items.Add("開啟 MES 網頁", null, (_, _) => OpenStation());
+        var sample = menu.Items.Add("輸入預覽條碼", null, (_, _) =>
+        {
+            string code = Microsoft.VisualBasic.Interaction.InputBox("請輸入預覽條碼，不會過站或發送 MQTT。", "預覽掃碼");
+            if (code.Length > 0) ReadStationUsb(code);
+        });
         menu.Opening += (_, _) =>
         {
-            station.Text = _stationServer?.IsReady == true ? "開啟 SMT 過站網頁" : "掃描與傳送設定";
-            station.Enabled = !_stopping;
+            station.Enabled = !_stopping && !_editingStation && _previewOnly == null;
+            reopen.Visible = !_stopping && _stationServer is { IsReady: true, HasClient: false };
+            sample.Visible = _stationActive && _stationUsb is { Production: false } && _activeEdgeConfig == null &&
+                _stationServer?.HasClient == true;
         };
         var tools = new ToolStripMenuItem("進階與工具");
         menu.Items.Add(tools);
@@ -121,7 +124,7 @@ internal sealed partial class MainForm
         _syncPage = BuildSyncPage();
         _pageHost.Controls.AddRange(new Control[] { _overviewPage, _settingsPage, _logsPage, _syncPage });
         _shell.Controls.Add(_pageHost, 0, 2);
-        var footer = MLabel("SODA 確認代表已收到條碼。MES 過站結果請看網頁。切換用途請選「設定 → 掃描與傳送設定」。", 8.5f, false, MutedModern);
+        var footer = MLabel("SODA 確認代表已收到條碼。正式掃碼時請保持 MES 網頁在前景，過站結果以網頁為準。", 8.5f, false, MutedModern);
         _shell.Controls.Add(footer, 0, 3);
         SwitchPage(0);
         ResumeLayout(true);
@@ -264,7 +267,7 @@ internal sealed partial class MainForm
             }
             finally { _unifiedSummary.EndUpdate(); }
         }
-        UpdateScanSources(profiles);
+        UpdateScanSources(_stationProfiles ?? profiles);
         _connectionLine.Text = profiles.Count == 1 ? EndpointLabel(profiles[0]) : $"已設定 {profiles.Count} 台掃描器";
         if (_collectorCts == null)
         {

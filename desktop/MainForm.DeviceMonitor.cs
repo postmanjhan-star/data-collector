@@ -62,7 +62,7 @@ internal sealed partial class MainForm
                     row.Cells[7].Value = data?.Duplicates.ToString("N0") ?? "—";
                     row.Cells[8].Value = data?.NoReads.ToString("N0") ?? "—";
                 }
-                hint.Text = _store == null ? "啟動收集後可查看收碼紀錄" : "僅列目前設定的設備，統計包含歷史收碼";
+                hint.Text = _store == null ? "收集中可查看收碼紀錄" : "僅列目前設定的設備，統計包含歷史收碼";
                 UpdateSelection();
             }
             catch (Microsoft.Data.Sqlite.SqliteException)

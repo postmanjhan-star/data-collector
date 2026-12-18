@@ -81,7 +81,7 @@ internal sealed partial class MainForm
             MessageBox.Show(this, "先停止收集及模擬器，才能準備測試設定。");
             return;
         }
-        if (MessageBox.Show(this, "將目前表單改為離線模擬設定，使用新的 SQLite 並停用背景上傳。原資料庫不變；請先備份原設定，確認後再啟動收集。", "準備離線測試", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, "將目前表單改為離線模擬設定，使用新的 SQLite 並停用背景上傳。原資料庫不變；請先備份原設定，確認後再按「繼續收集」。", "準備離線測試", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         bool dual = MessageBox.Show(this, "是否使用上下雙掃模擬？\n是：兩台本機 TCP 掃描器；否：原本單台模擬。", "模擬設備", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         try
         {
@@ -92,7 +92,7 @@ internal sealed partial class MainForm
             RefreshOperatorMode();
             UpdateButtons();
             SwitchPage(1);
-            AppendLog("已準備獨立離線測試表單；請確認設定，再開始模擬掃描及啟動收集。");
+            AppendLog("已準備獨立離線測試表單；請確認設定，再按「模擬掃描」和「繼續收集」。");
         }
         catch (Exception ex) { ReportError("無法準備離線測試", ex); }
     }
@@ -102,7 +102,7 @@ internal sealed partial class MainForm
         UnifiedDeviceDialog.SelfTest();
         CollectorEnvironment.SelfTest();
         RunScanViewSelfTest();
-        StationSessionDialog.CheckScanList();
+        CheckStationMainWindow();
         using var form = new MainForm(false, layoutTest: true);
         try
         {
@@ -116,7 +116,7 @@ internal sealed partial class MainForm
                 throw new InvalidOperationException("Update center missing from settings menu");
             if (menu.Items.Find("ImportSmtIniAction", true).Length != 1)
                 throw new InvalidOperationException("SMT INI import missing from settings menu");
-            if (menu.Items.Count != 2 || menu.Items.Find("SmtStationSettings", false).Length != 1 ||
+            if (menu.Items.Find("SmtStationSettings", false).Length != 1 ||
                 menu.Items[0].Text != "掃描與傳送設定")
                 throw new InvalidOperationException("Expected a single station entry in the compact settings menu");
             using (var station = new SmtStationDialog(new CollectorOptions {
@@ -237,7 +237,7 @@ internal sealed partial class MainForm
             if (!form._maintenanceButton.Enabled) throw new InvalidOperationException("Maintenance should be available while stopped");
             form._maintenanceBusy = true;
             form.UpdateButtons();
-            if (form._maintenanceButton.Enabled || form._start.Enabled || form._simulate.Enabled)
+            if (form._maintenanceButton.Enabled || form._toggle.Enabled || form._simulate.Enabled)
                 throw new InvalidOperationException("Maintenance lifecycle guard failed");
             form._maintenanceBusy = false;
             form.UpdateButtons();

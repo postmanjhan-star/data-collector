@@ -21,6 +21,7 @@ internal sealed partial class MainForm
             if(!string.IsNullOrWhiteSpace(_serverKey.Text))
                 throw new InvalidOperationException("請先儲存或清空舊版 API Key 草稿，再套用設備設定。");
             ConfigFile.Save(draft);
+            _offerInitialSetup = false;
             Apply(draft);UpdateButtons();RefreshTransportHint();return true;
         }
         catch(Exception ex){ReportError("無法套用設定",ex);return false;}

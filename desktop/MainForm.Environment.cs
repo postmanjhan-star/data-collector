@@ -79,11 +79,11 @@ internal sealed partial class MainForm
         var selected = (_environmentChoice.SelectedItem as EnvironmentChoice)?.Mode ?? current;
         _applyEnvironmentButton.Enabled = available && selected != current;
         _environmentHint.Text = !available
-            ? "先停止收集與模擬，再切換模式。已保存的環境決定主畫面與資料用途。"
+            ? "先暫停收集並停止模擬，再切換模式。已保存的環境決定主畫面與資料用途。"
             : selected == CollectorEnvironmentMode.Legacy
                 ? "沿用既有收集與同步設定，尚未選定測試或正式環境。選擇後按「套用模式」。"
                 : _edge is { ManagedMqtt: true } && selected != current
-                    ? "切換環境需使用目標環境的 SODA 註冊碼。既有紀錄保留，切換後重新啟動收集。"
+                    ? "切換環境需使用目標環境的 SODA 註冊碼。既有紀錄保留，切換後按「繼續收集」。"
                     : "此處切換收集與 SODA 環境。MES 網頁另在「掃描與傳送設定」選擇預覽或正式過站。";
     }
 
@@ -92,7 +92,7 @@ internal sealed partial class MainForm
         if (_environmentBusy) return;
         if (!CanConfigureEdge || _closingForReal)
         {
-            MessageBox.Show(this, "請先停止收集與模擬，再切換模式。", "使用模式");
+            MessageBox.Show(this, "請先暫停收集並停止模擬，再切換模式。", "使用模式");
             return;
         }
         if (_environmentChoice.SelectedItem is not EnvironmentChoice selection ||
@@ -118,7 +118,7 @@ internal sealed partial class MainForm
             if (enroll) original.Validate();
             var prepared = enroll ? null : CollectorEnvironment.CreateDraft(original, selection.Mode);
             string target = CollectorEnvironment.Label(selection.Mode);
-            string detail = $"即將套用{target}。\n既有掃描紀錄保留在原模式，不會移轉或自動補傳；套用後請重新啟動收集。";
+            string detail = $"即將套用{target}。\n既有掃描紀錄保留在原模式，不會移轉或自動補傳；套用後請按「繼續收集」。";
             if (enroll) detail += "\n\n請準備目標環境的 SODA 註冊碼，接著完成設備重新註冊。";
             else if (setupMqtt) detail += "\n\n目前 MQTT 連線將停用，請重新設定目標環境的帳號與密碼。";
             if (MessageBox.Show(this, detail, "套用使用模式", MessageBoxButtons.YesNo,
@@ -140,7 +140,7 @@ internal sealed partial class MainForm
             }
             ResetScanFeed();
             RefreshOperatorMode();
-            AppendLog($"已套用{target}；既有掃描紀錄保留，請重新啟動收集。");
+            AppendLog($"已套用{target}；既有掃描紀錄保留，請按「繼續收集」。");
         }
         catch (Exception ex) { ReportError("無法切換使用模式", ex); }
         finally
