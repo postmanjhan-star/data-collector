@@ -209,14 +209,23 @@ public sealed partial class ScanStore : IDisposable
     long _count;
     readonly int _dedupMs;
     readonly string _noRead;
-    public ScanStore(string path, int dedupWindowMs, string noRead)
+    // Bound once per desktop session. Never derive an old event's operator at publish time.
+    public string? OperatorId { get; init; }
+
+    public static ScanStore Preview(int dedupWindowMs, string? operatorId = null) =>
+        new(":memory:", dedupWindowMs, "NOREAD", true) { OperatorId = operatorId };
+
+    public ScanStore(string path, int dedupWindowMs, string noRead) : this(path, dedupWindowMs, noRead, false) { }
+
+    private readonly bool _memory;
+    private ScanStore(string path, int dedupWindowMs, string noRead, bool memory)
     {
-        var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        Directory.CreateDirectory(folder);
+        _memory = memory;
+        if (!memory) Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         _db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = Path.GetFullPath(path),
-            Mode = SqliteOpenMode.ReadWriteCreate,
+            DataSource = memory ? path : Path.GetFullPath(path),
+            Mode = memory ? SqliteOpenMode.Memory : SqliteOpenMode.ReadWriteCreate,
             Pooling = false
         }.ToString());
         _db.Open();
@@ -240,6 +249,7 @@ public sealed partial class ScanStore : IDisposable
             """;
         cmd.ExecuteNonQuery();
         UpgradeSyncSchema();
+        InitializeManagedSchema();
         _dedupMs = dedupWindowMs;
         _noRead = noRead;
     }
@@ -256,8 +266,8 @@ public sealed partial class ScanStore : IDisposable
             if (!noRead) _recent[key] = now;
             using var cmd = _db.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO scans(event_id,received_at_utc,device_id,barcode,raw_hex,source_address,is_duplicate,is_no_read)
-                VALUES($event,$time,$device,$barcode,$hex,$source,$duplicate,$noRead)
+                INSERT INTO scans(event_id,received_at_utc,device_id,barcode,raw_hex,source_address,is_duplicate,is_no_read,operator_id)
+                VALUES($event,$time,$device,$barcode,$hex,$source,$duplicate,$noRead,$operator)
                 """;
             cmd.Parameters.AddWithValue("$event", Guid.NewGuid().ToString("D"));
             cmd.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffzzz", CultureInfo.InvariantCulture));
@@ -267,6 +277,7 @@ public sealed partial class ScanStore : IDisposable
             cmd.Parameters.AddWithValue("$source", source);
             cmd.Parameters.AddWithValue("$duplicate", dupe ? 1 : 0);
             cmd.Parameters.AddWithValue("$noRead", noRead ? 1 : 0);
+            cmd.Parameters.AddWithValue("$operator", (object?)OperatorId ?? DBNull.Value);
             cmd.ExecuteNonQuery();
             _sessionScans[device] = DateTimeOffset.UtcNow;
             _count++;
@@ -275,7 +286,7 @@ public sealed partial class ScanStore : IDisposable
                 foreach (var stale in _recent.Where(x => now - x.Value > _dedupMs).Select(x => x.Key).ToArray())
                     _recent.Remove(stale);
             }
-            AppLog.WriteLine($"[{DateTime.Now:HH:mm:ss}] {(noRead ? "NO_READ" : dupe ? "DUPLICATE" : "ACCEPTED"),-9} {device} {barcode} ({source})");
+            if (!_memory) AppLog.WriteLine($"[{DateTime.Now:HH:mm:ss}] {(noRead ? "NO_READ" : dupe ? "DUPLICATE" : "ACCEPTED"),-9} {device} {barcode} ({source})");
         }
     }
     public object Stats()
@@ -568,6 +579,8 @@ public static class SelfTest
     public static int Run()
     {
         var f = new BarcodeFramer("crlf");
+        if (ScannerProfilesRunner.SerialFramingHint("lf", 13) != "收到 CR，等待 LF 結尾")
+            throw new Exception("Serial ending hint failed");
         if (f.Feed(Encoding.ASCII.GetBytes("PCB001\r")).Count != 0)
             throw new Exception("CRLF split test part 1 failed");
         var frames = f.Feed(Encoding.ASCII.GetBytes("\nPCB002\r\n"));
@@ -613,6 +626,7 @@ public static class SelfTest
             RecentScansSelfTest.Run();
             EdgeSelfTest.Run();
             ManagedProtocol.SelfTest();
+            SmtIntegrationSelfTest.Run();
             EdgeIntegrationSelfTest.Run();
             SodaEnrollmentSelfTest.Run();
             Console.WriteLine("SELFTEST PASS: TCP framing, SQLite, duplicate marking and NOREAD.");
@@ -679,6 +693,7 @@ public static class Program
             Console.WriteLine("""
                 HF811 Collector Lab (C#)
                   HF811Collector.exe collector --config "C:\path\config.json"
+                  HF811Collector.exe import-smt-ini --input "SMT_Com_Server.ini" --output "NEW_CONFIG.json"
                   HF811Collector.exe plc-read --host IP --unit ID --function 3|4 --address OFFSET --count N [--port 502]\n                  HF811Collector.exe group-preview --separator HEX --members ID1,ID2 --frame HEX\n                  HF811Collector.exe init-config
                   HF811Collector.exe edit-config
                   HF811Collector.exe open-data
@@ -694,6 +709,8 @@ public static class Program
         try
         {
             if (args[0] == "selftest") return SelfTest.Run();
+            if (args[0] == "import-smt-ini") return SmtIniImporter.Command(args);
+            if (args[0] == "managed-mqtt-e2e") return await ManagedMqttIntegrationTest.RunAsync(args, stop.Token);
             if (args[0] == "plc-read") return await IndustrialDiagnostics.ReadCommandAsync(args, stop.Token);
             if (args[0] == "group-preview") return IndustrialDiagnostics.GroupCommand(args);
             if (args[0] == "mqtt-e2e") return await MqttIntegrationTest.RunAsync(args, stop.Token);

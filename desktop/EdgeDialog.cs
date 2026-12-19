@@ -17,6 +17,7 @@ internal sealed class EdgeDialog : Form
     readonly DataGridView _devices = new() { Dock=DockStyle.Fill,AllowUserToAddRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.None,ScrollBars=ScrollBars.Both,AllowUserToResizeColumns=true,SelectionMode=DataGridViewSelectionMode.FullRowSelect };
     readonly CheckBox _mqtt = new() { Text="啟用 MQTT",AutoSize=true };
     readonly CheckBox _managed = new() { Text="SODA 管理模式 v3（需 SODA ACK）",AutoSize=true };
+    readonly CheckBox _nasReceipt = new() { Text="另需 NAS 原始資料入庫確認（不代表過站）",AutoSize=true };
     readonly TextBox _host = new() { Width=225 }, _user = new() { Width=160 }, _password = new() { Width=160,UseSystemPasswordChar=true }, _prefix = new() { Width=225 };
     readonly NumericUpDown _port = new() { Minimum=1,Maximum=65535,Width=75 };
     readonly CheckBox _tls = new() { Text="TLS",AutoSize=true }, _clearPassword = new() {Text="清除已儲存密碼",AutoSize=true};
@@ -83,10 +84,12 @@ internal sealed class EdgeDialog : Form
             field.Dock=DockStyle.Fill;field.Margin=new Padding(4,7,8,7);mqttPanel.Controls.Add(field,1,row);
         }
         _mqtt.Checked=Options.MqttEnabled;_managed.Checked=Options.ManagedMqtt;_host.Text=Options.MqttHost;_port.Value=Math.Clamp(Options.MqttPort,1,65535);_tls.Checked=Options.MqttTls;_user.Text=Options.MqttUsername;_prefix.Text=Options.MqttPrefix;
+        _nasReceipt.Checked = Options.RequireNasReceipt;
         _password.PlaceholderText=MqttSecrets.HasConfigurationPassword(Options)?"已加密儲存":"首次升級請重新輸入密碼";
         var probe=Button("測試 Broker 連線",async (_,_)=>await ProbeAsync());
         var identity=Button("查看 / 複製安裝 UUID",(_,_)=>{try{string id=ManagedIdentity.LoadOrCreate(); Clipboard.SetText(id);MessageBox.Show(this,"安裝 UUID（已複製）:\n"+id+"\n請由 SODA 管理員核准及配置此設備的 MQTT 帳號與 ACL。","SODA 設備身分");}catch(Exception ex){MessageBox.Show(this,ex.Message,"無法取得安裝 UUID");}});
         Field("部署環境",_test); Field("MQTT",_mqtt); Field("SODA v3",_managed);
+        Field("NAS 收件確認", _nasReceipt);
         Field("設備身分",identity); Field("Broker Host",_host); Field("Port",_port);
         Field("加密傳輸",_tls); Field("設備帳號",_user); Field("設備密碼",_password);
         Field("密碼管理",_clearPassword); Field("Topic prefix",_prefix); Field("連線測試",probe);
@@ -142,7 +145,7 @@ internal sealed class EdgeDialog : Form
     {
         _devices.EndEdit();
         var e=new EdgeOptions{TestMode=_test.Checked,PrimaryTcpEnabled=_primary.Checked,PrimaryRole=_primaryRole.Text,
-            MqttEnabled=_mqtt.Checked,ManagedMqtt=_managed.Checked,MqttHost=_host.Text.Trim(),MqttPort=(int)_port.Value,MqttTls=_tls.Checked,MqttUsername=_user.Text.Trim(),MqttPrefix=_prefix.Text.Trim(),
+            MqttEnabled=_mqtt.Checked,ManagedMqtt=_managed.Checked,RequireNasReceipt=_nasReceipt.Checked,MqttHost=_host.Text.Trim(),MqttPort=(int)_port.Value,MqttTls=_tls.Checked,MqttUsername=_user.Text.Trim(),MqttPrefix=_prefix.Text.Trim(),
             SodaServerUrl=Options.SodaServerUrl,SodaHttpsCaFile=Options.SodaHttpsCaFile,SodaHttpsRootSha256=Options.SodaHttpsRootSha256,
             MqttCaFile=Options.MqttCaFile,MqttTrustedRootSha256=Options.MqttTrustedRootSha256,MqttCaSha256Fingerprint=Options.MqttCaSha256Fingerprint,
             MqttTestPasswordDpapi=Options.MqttTestPasswordDpapi,MqttProductionPasswordDpapi=Options.MqttProductionPasswordDpapi};

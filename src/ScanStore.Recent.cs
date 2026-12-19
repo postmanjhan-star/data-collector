@@ -18,7 +18,9 @@ public sealed record RecentScan(
     string SyncStatus,
     string? LastSyncError,
     bool MqttDelivered,
-    string? MqttDeliveredAtUtc);
+    string? MqttDeliveredAtUtc,
+    bool NasRequired = false,
+    bool NasDelivered = false);
 
 public sealed partial class ScanStore
 {
@@ -37,9 +39,12 @@ public sealed partial class ScanStore
             cmd.CommandText = """
                 SELECT s.id, s.event_id, s.received_at_utc, s.device_id, s.barcode,
                        s.source_address, s.is_duplicate, s.is_no_read,
-                       s.sync_status, s.last_sync_error, m.delivered_at_utc
+                       s.sync_status, s.last_sync_error, m.delivered_at_utc,
+                       COALESCE(o.nas_required,0), n.committed_at_utc
                 FROM scans s
                 LEFT JOIN mqtt_delivered m ON m.event_id = s.event_id
+                LEFT JOIN managed_outbox o ON o.event_id = s.event_id
+                LEFT JOIN managed_receipts n ON n.event_id = s.event_id AND n.consumer_id='nas'
                 WHERE $device IS NULL OR s.device_id = $device
                 ORDER BY s.id DESC
                 LIMIT $limit
@@ -54,7 +59,8 @@ public sealed partial class ScanStore
                     reader.GetString(3), reader.GetString(4), reader.GetString(5),
                     reader.GetInt64(6) != 0, reader.GetInt64(7) != 0,
                     reader.GetString(8), reader.IsDBNull(9) ? null : reader.GetString(9),
-                    !reader.IsDBNull(10), reader.IsDBNull(10) ? null : reader.GetString(10)));
+                    !reader.IsDBNull(10), reader.IsDBNull(10) ? null : reader.GetString(10),
+                    reader.GetInt64(11) != 0, !reader.IsDBNull(12)));
             return rows;
         }
     }

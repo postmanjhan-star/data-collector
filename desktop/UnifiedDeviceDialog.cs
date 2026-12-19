@@ -22,7 +22,7 @@ internal sealed class UnifiedDeviceDialog : Form
     public UnifiedDeviceDialog(CollectorOptions draft)
     {
         _original=UnifiedDeviceModel.Clone(draft);_rows=UnifiedDeviceModel.Read(draft);
-        Text="掃描設備管理 · USB / TCP / COM";Font=new Font("Microsoft JhengHei UI",10);
+        Text="進階 · 收集器設備清單";Font=new Font("Microsoft JhengHei UI",10);
         BackColor=Color.FromArgb(237,242,243);AutoScaleMode=AutoScaleMode.Dpi;
         StartPosition=FormStartPosition.CenterParent;Size=new Size(1060,690);MinimumSize=new Size(720,480);
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=5};
@@ -30,7 +30,7 @@ internal sealed class UnifiedDeviceDialog : Form
         root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoScroll=true};
         _kind.Items.AddRange(new object[]{"USB HID","TCP 主動連線","TCP 監聽","COM 序列埠"});_kind.SelectedIndex=3;
-        actions.Controls.Add(_kind);AddButton(actions,"新增",Add);AddButton(actions,"移除",Remove);AddButton(actions,"掃碼自動配對",Pair);
+        actions.Controls.Add(_kind);AddButton(actions,"新增",Add);AddButton(actions,"移除",Remove);AddButton(actions,"掃碼確認 USB",Pair);
         AddButton(actions,"搜尋 TCP",DiscoverTcp);
         _role.Items.AddRange(new object[] { "一般 / 手持", "上掃 (top)", "下掃 (bottom)" });
         _role.SelectionChangeCommitted += (_, _) => AssignRole(_role.SelectedIndex);
@@ -113,7 +113,7 @@ internal sealed class UnifiedDeviceDialog : Form
             _grid.Rows.Add(r.DeviceId,MainForm.RoleLabel(r.Role),r.Host,r.Transport,r.Transport=="hid"?"—":r.Transport=="serial"?r.BaudRate.ToString():r.Port.ToString(),r.Framing);
         if(index>=0&&_rows.Count>0){index=Math.Min(index,_rows.Count-1);_grid.CurrentCell=_grid.Rows[index].Cells[0];_grid.Rows[index].Selected=true;}
         SelectDetail();
-        _note.Text="點選一列，再用上方選單指定上掃或下掃。USB 和 COM 候選自動更新，綁定前請核對端點。";
+        _note.Text="此清單用於背景收集。網頁過站請從「設定 → 掃描與傳送設定」進入。";
     }
     string NextId()
     {
@@ -163,6 +163,11 @@ internal sealed class UnifiedDeviceDialog : Form
             // Do not silently switch to a different keyboard when the selected device disappears.
             _candidate.SelectedIndex = previous == null ? -1 : _local.FindIndex(d => d.Kind == previous.Kind &&
                 string.Equals(d.Endpoint, previous.Endpoint, StringComparison.OrdinalIgnoreCase));
+            if (previous == null && _candidate.SelectedIndex < 0)
+            {
+                var known = UsbStation.UniqueScanner(_local.Where(d => d.Kind == "hid").Select(d => d.Endpoint));
+                if (known != null) _candidate.SelectedIndex = _local.FindIndex(d => d.Endpoint == known);
+            }
             _bind.Enabled = _candidate.SelectedIndex >= 0;
             _note.Text = _local.Count == 0 ? "尚未找到本機 HID 或 COM。插入設備後會自動偵測。"
                 : previous != null && !_bind.Enabled ? "原候選已拔除，請重新選取要綁定的設備。"
@@ -206,8 +211,9 @@ internal sealed class UnifiedDeviceDialog : Form
         {
             int count=_rows.Count;
             int index=UnifiedDeviceModel.BindLocal(_rows,SelectedIndex,kind,endpoint,framing);
+            if(kind=="hid" && framing is "enter" or "tab") _rows[index].Framing = framing;
             RefreshRows(index);
-            _note.Text=_rows.Count>count?"已新增獨立設備："+endpoint:"已選取或綁定設備："+endpoint;
+            _note.Text=(_rows.Count>count?"已新增 ":"已選取 ")+_rows[index].DeviceId+"。按「套用設備設定」儲存。";
         }
         catch(Exception ex){MessageBox.Show(this,ex.Message,"綁定設備失敗");}
     }
@@ -221,7 +227,8 @@ internal sealed class UnifiedDeviceDialog : Form
     }
     void Pair()
     {
-        using var dialog=new ScannerPairingDialog();
+        var candidate = _candidate.SelectedIndex < 0 ? null : _local[_candidate.SelectedIndex];
+        using var dialog=new ScannerPairingDialog(candidate?.Kind=="hid" ? candidate.Endpoint : null);
         if(dialog.ShowDialog(this)==DialogResult.OK&&dialog.Endpoint!=null)Bind("hid",dialog.Endpoint,dialog.Framing);
     }
     void Save()

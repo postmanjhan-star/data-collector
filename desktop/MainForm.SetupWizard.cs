@@ -21,18 +21,10 @@ internal sealed partial class MainForm
             if(!string.IsNullOrWhiteSpace(_serverKey.Text))
                 throw new InvalidOperationException("請先儲存或清空舊版 API Key 草稿，再套用設備設定。");
             ConfigFile.Save(draft);
+            _offerInitialSetup = false;
             Apply(draft);UpdateButtons();RefreshTransportHint();return true;
         }
         catch(Exception ex){ReportError("無法套用設定",ex);return false;}
-    }
-    private void ShowUnifiedDevices()
-    {
-        if(!CanConfigureEdge)return;
-        using var guard=new Mutex(false,"HF811Collector-Collector",out bool first);
-        if(!first){MessageBox.Show(this,"另一個 Collector 正在運作，請先停止。");return;}
-        using var dialog=new UnifiedDeviceDialog(ReadForm());
-        if(dialog.ShowDialog(this)==DialogResult.OK&&dialog.Result is { } result)
-            CommitDeviceDraft(result);
     }
     private void ShowSetupWizard()
     {

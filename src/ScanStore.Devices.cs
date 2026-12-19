@@ -1,11 +1,20 @@
 namespace HF811Collector;
 
 public sealed record DeviceSnapshot(string DeviceId, string State, long Total, long Accepted, long Duplicates, long NoReads, string? LastScanUtc);
+public sealed record SerialStatus(long Bytes, string? Issue);
 
 public sealed partial class ScanStore
 {
     private readonly Dictionary<string, string> _deviceStates = new(StringComparer.Ordinal);
     public void SetDeviceState(string id, string state) { lock (_gate) _deviceStates[id] = state; }
+
+    // Session diagnostics only. Never persist partial frames or turn them into scans.
+    private readonly Dictionary<string, SerialStatus> _serialStatus = new(StringComparer.Ordinal);
+    public void ReportSerial(string id, int bytes, string? issue = null)
+    {
+        lock (_gate) _serialStatus[id] = new((_serialStatus.GetValueOrDefault(id)?.Bytes ?? 0) + bytes, issue);
+    }
+    public SerialStatus? SerialInput(string id) { lock (_gate) return _serialStatus.GetValueOrDefault(id); }
 
     public IReadOnlyList<DeviceSnapshot> DeviceSnapshots()
     {

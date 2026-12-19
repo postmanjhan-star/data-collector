@@ -81,7 +81,7 @@ internal sealed partial class MainForm
             MessageBox.Show(this, "先停止收集及模擬器，才能準備測試設定。");
             return;
         }
-        if (MessageBox.Show(this, "將目前表單改為離線模擬設定，使用新的 SQLite 並停用背景上傳。原資料庫不變；請先備份原設定，確認後再啟動收集。", "準備離線測試", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, "將目前表單改為離線模擬設定，使用新的 SQLite 並停用背景上傳。原資料庫不變；請先備份原設定，確認後再按「繼續收集」。", "準備離線測試", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         bool dual = MessageBox.Show(this, "是否使用上下雙掃模擬？\n是：兩台本機 TCP 掃描器；否：原本單台模擬。", "模擬設備", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         try
         {
@@ -92,7 +92,7 @@ internal sealed partial class MainForm
             RefreshOperatorMode();
             UpdateButtons();
             SwitchPage(1);
-            AppendLog("已準備獨立離線測試表單；請確認設定，再開始模擬掃描及啟動收集。");
+            AppendLog("已準備獨立離線測試表單；請確認設定，再按「模擬掃描」和「繼續收集」。");
         }
         catch (Exception ex) { ReportError("無法準備離線測試", ex); }
     }
@@ -102,6 +102,7 @@ internal sealed partial class MainForm
         UnifiedDeviceDialog.SelfTest();
         CollectorEnvironment.SelfTest();
         RunScanViewSelfTest();
+        CheckStationMainWindow();
         using var form = new MainForm(false, layoutTest: true);
         try
         {
@@ -111,8 +112,102 @@ internal sealed partial class MainForm
             form.PerformLayout();
             Application.DoEvents();
             var menu = form._settingsMenuButton.ContextMenuStrip;
-            if (menu is null || menu.Items.Find("UpdateCenterAction", false).Length != 1)
+            if (menu is null || menu.Items.Find("UpdateCenterAction", true).Length != 1)
                 throw new InvalidOperationException("Update center missing from settings menu");
+            if (menu.Items.Find("ImportSmtIniAction", true).Length != 1)
+                throw new InvalidOperationException("SMT INI import missing from settings menu");
+            if (menu.Items.Find("SmtStationSettings", false).Length != 1 ||
+                menu.Items[0].Text != "掃描與傳送設定")
+                throw new InvalidOperationException("Expected a single station entry in the compact settings menu");
+            using (var enrolled = new SmtStationDialog(new CollectorOptions {
+                Edge = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true, MqttHost = "broker.example.invalid", MqttUsername = "test" }
+            }, useSaved: false))
+                if (!enrolled.MqttOnly) throw new InvalidOperationException("New SODA setup should not require a NAS URL");
+            using (var station = new SmtStationDialog(new CollectorOptions {
+                SmtStationPage = "http://nas.example.invalid/mes/SMT/html/smt_station_collector.html",
+                Edge = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true, MqttHost = "broker.example.invalid", MqttUsername = "test" },
+                ScannerProfiles = new() {
+                    new() { DeviceId = "S3", Transport = "serial", Role = "bottom", Host = "COM3" },
+                    new() { DeviceId = "S4", Transport = "serial", Role = "top", Host = "COM4" }
+                }
+            }, useSaved: false))
+            {
+                station.ShowInTaskbar = false;
+                station.Show();
+                var stationSource = (ComboBox)station.Controls.Find("StationSource", true).Single();
+                var stationMode = (ComboBox)station.Controls.Find("StationMode", true).Single();
+                if (stationSource.Items.Count != 3) throw new InvalidOperationException("Expected USB, COM and Network");
+                stationSource.SelectedIndex = 0;
+                if (stationMode.SelectedIndex != 0 || !stationMode.Text.Contains("不過站"))
+                    throw new InvalidOperationException("USB must open in preview");
+                var grid = (DataGridView)station.Controls.Find("StationDevices", true).Single();
+                var probe = station.Controls.Find("TestCom", true).Single();
+                if (probe.Visible) throw new InvalidOperationException("COM test visible in USB settings");
+                stationSource.SelectedItem = "COM";
+                if (!probe.Visible || !grid.Columns["presence"]!.ReadOnly)
+                    throw new InvalidOperationException("Missing COM test or presence column");
+                stationMode.SelectedIndex = 1;
+                var autoOpen = (CheckBox)station.Controls.Find("AutoOpenMes", true).Single();
+                if (!autoOpen.Visible || !autoOpen.Checked)
+                    throw new InvalidOperationException("Missing MES auto-open preference");
+                stationSource.SelectedItem = "Network";
+                if (stationMode.SelectedIndex != 0 || autoOpen.Visible || !grid.Columns.Contains("peer")) throw new InvalidOperationException("Network options missing");
+                stationSource.SelectedItem = "COM";
+                if (grid.Rows[0].Cells["role"].Value?.ToString() != "下掃" || grid.Rows[1].Cells["role"].Value?.ToString() != "上掃")
+                    throw new InvalidOperationException("COM roles changed when switching source");
+                station.PerformLayout();
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                    using var picture = new Bitmap(station.Width, station.Height);
+                    station.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size));
+                    picture.Save(Path.Combine(folder, "station.png"));
+                    stationMode.SelectedIndex = 1;
+                    station.PerformLayout();
+                    station.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size));
+                    picture.Save(Path.Combine(folder, "station-mes.png"));
+                    foreach (string source in new[] { "Network", "USB" })
+                    {
+                        stationSource.SelectedItem = source;
+                        station.PerformLayout();
+                        using var view = new Bitmap(station.Width, station.Height);
+                        station.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
+                        view.Save(Path.Combine(folder, "station-" + source + ".png"));
+                    }
+                }
+                var mes = (CheckBox)station.Controls.Find("SendMes", true).Single();
+                var soda = (CheckBox)station.Controls.Find("SendMqtt", true).Single();
+                stationSource.SelectedItem = "COM";
+                stationMode.SelectedIndex = 1;
+                soda.Checked = true;
+                station.PerformLayout();
+                if (!mes.Checked || !stationMode.Visible || station.MqttOnly || stationMode.SelectedIndex != 1 || !autoOpen.Visible)
+                    throw new InvalidOperationException("Enabling MQTT changed the MES mode");
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } both)
+                {
+                    using var view = new Bitmap(station.Width, station.Height);
+                    station.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
+                    view.Save(Path.Combine(both, "station-both.png"));
+                }
+                stationSource.SelectedIndex = 0;
+                mes.Checked = false;
+                station.PerformLayout();
+                var keepOthers = stationMode.Parent!.Controls.OfType<CheckBox>().Single();
+                if (!keepOthers.Visible || keepOthers.Height < keepOthers.Font.Height ||
+                    stationMode.Visible || !station.MqttOnly || stationSource.Text != "USB")
+                    throw new InvalidOperationException("MQTT destination must preserve scanner and hide Web API controls");
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } path)
+                {
+                    using var view = new Bitmap(station.Width, station.Height);
+                    station.DrawToBitmap(view, new Rectangle(Point.Empty, view.Size));
+                    view.Save(Path.Combine(path, "station-MQTT.png"));
+                }
+                mes.Checked = true;
+                soda.Checked = false;
+                if (stationMode.SelectedIndex != 0 || !stationMode.Visible)
+                    throw new InvalidOperationException("Returning to Web API must use preview mode");
+                station.Hide();
+            }
             form.SwitchPage(1);
             var save = form.Controls.Find("SaveDevicesAction", true).Single();
             if (save.Parent is not TableLayoutPanel devices || devices.GetRow(save) != 0)
@@ -150,7 +245,7 @@ internal sealed partial class MainForm
             if (!form._maintenanceButton.Enabled) throw new InvalidOperationException("Maintenance should be available while stopped");
             form._maintenanceBusy = true;
             form.UpdateButtons();
-            if (form._maintenanceButton.Enabled || form._start.Enabled || form._simulate.Enabled)
+            if (form._maintenanceButton.Enabled || form._toggle.Enabled || form._simulate.Enabled)
                 throw new InvalidOperationException("Maintenance lifecycle guard failed");
             form._maintenanceBusy = false;
             form.UpdateButtons();

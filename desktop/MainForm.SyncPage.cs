@@ -83,7 +83,7 @@ internal sealed partial class MainForm
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 830));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
 
-        var settings = SettingsCard("伺服器連線設定", "SODA v3 / HTTPS / 舊版 MQTT Shadow");
+        var settings = SettingsCard("MQTT 連線設定", "SODA 註冊或手動設定");
         settings.Margin = new Padding(0, 0, 12, 7);
         var controls = SettingsGrid();
         _syncSettingsGrid = controls;
@@ -301,7 +301,7 @@ internal sealed partial class MainForm
             var value = ReadForm();
             if (value.Edge is { MqttEnabled: true })
             {
-                if (_collectorCts != null) throw new InvalidOperationException("請先停止收集再測試 MQTT 設定");
+                if (_collectorCts != null) throw new InvalidOperationException("請先暫停收集再測試 MQTT 設定");
                 var cfg = value.ToCore();
                 cfg.Edge.Validate(cfg);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));

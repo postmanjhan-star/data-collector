@@ -147,7 +147,7 @@ internal sealed class SodaEnrollmentDialog : Form
                 $"Broker：{enrolled.MqttHost}:{enrolled.MqttPort} (TLS={enrolled.MqttTls})\n" +
                 $"MQTT Username：{enrolled.MqttUsername}\n" +
                  $"按確定後將嘗試儲存設定與 DPAPI 密碼；儲存失敗請重新簽發註冊碼。\n\n" +
-                $"請點擊「啟動收集」並於 SODA 介面完成設備核准與站點綁定。",
+                $"請於 SODA 完成設備核准與站點綁定。主畫面若仍暫停，按「繼續收集」。",
                 "SODA 設備註冊完成",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);

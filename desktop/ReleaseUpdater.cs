@@ -30,7 +30,7 @@ internal sealed record StableRelease(Version Version, string Sha256, long Size)
     }
 }
 
-internal enum UpdateMode { Manual, Notify, OnExit }
+internal enum UpdateMode { Manual, Notify, Startup, OnExit }
 
 internal static class ReleaseUpdater
 {
@@ -54,16 +54,21 @@ internal static class ReleaseUpdater
         }
     }
 
-    internal static UpdateMode LoadMode()
+    internal static UpdateMode ResolveMode(string? saved, string? channel, bool supported) => saved switch
+    {
+        "Startup" => UpdateMode.Startup,
+        "Notify" => UpdateMode.Notify,
+        "OnExit" => supported ? UpdateMode.OnExit : UpdateMode.Notify,
+        null when channel == "stable" => UpdateMode.Startup,
+        _ => UpdateMode.Manual
+    };
+
+    internal static UpdateMode LoadMode(string? channel)
     {
         try
         {
-            return File.ReadAllText(PolicyPath).Trim() switch
-            {
-                "Notify" => UpdateMode.Notify,
-                "OnExit" => SupportsInPlace ? UpdateMode.OnExit : UpdateMode.Notify,
-                _ => UpdateMode.Manual
-            };
+            return ResolveMode(File.Exists(PolicyPath) ? File.ReadAllText(PolicyPath).Trim() : null,
+                channel, SupportsInPlace);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return UpdateMode.Manual; }
     }
@@ -132,7 +137,7 @@ internal static class ReleaseUpdater
     }
 
     // Called only after the main loop has closed and the GUI mutex is released.
-    internal static void Launch(StableRelease release, bool reopen)
+    internal static void Launch(StableRelease release, bool reopen, bool background = false)
     {
         if (!SupportsInPlace) throw new InvalidOperationException("請使用一般權限或由 IT 更新。");
         using var file = OpenVerified(CachedInstaller, release);
@@ -142,6 +147,7 @@ internal static class ReleaseUpdater
             "/DIR=" + Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), "/LOG=" + Path.Combine(Folder, "install.log") })
             start.ArgumentList.Add(arg);
         if (reopen) start.ArgumentList.Add("/REOPEN=1");
+        if (reopen && background) start.ArgumentList.Add("/RESUMEBACKGROUND=1");
         AtomicConfigFile.Write(LastAttempt, System.Text.Encoding.ASCII.GetBytes(release.Version.ToString()));
         using var process = Process.Start(start) ?? throw new IOException("無法啟動安裝程式。");
     }

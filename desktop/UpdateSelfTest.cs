@@ -9,6 +9,12 @@ internal static class UpdateSelfTest
 {
     internal static void Run()
     {
+        if (ReleaseUpdater.ResolveMode(null, "stable", true) != UpdateMode.Startup ||
+            ReleaseUpdater.ResolveMode(null, "test", true) != UpdateMode.Manual ||
+            ReleaseUpdater.ResolveMode("Manual", "stable", true) != UpdateMode.Manual ||
+            ReleaseUpdater.ResolveMode("Startup", "stable", false) != UpdateMode.Startup ||
+            ReleaseUpdater.ResolveMode("OnExit", "stable", false) != UpdateMode.Notify)
+            throw new Exception("Unexpected startup update policy");
         byte[] sample = "test setup bytes"u8.ToArray();
         string hash = Convert.ToHexString(SHA256.HashData(sample));
         StableRelease Read(string version, string digest, long size) => StableRelease.Parse(

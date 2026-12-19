@@ -12,6 +12,8 @@ internal static class Program
         try
         {
             ApplicationConfiguration.Initialize();
+            var preview = args is ["--smt-usb-preview", var scanner]
+                ? UsbStation.Preview(ConfigFile.Load(), scanner) : null;
             if (smokeTest)
             {
                 string template = Path.Combine(AppContext.BaseDirectory, "config.default.json");
@@ -26,6 +28,7 @@ internal static class Program
                 ScannerPairingDialog.SelfTest();
                 HF811Collector.ScanStore.PairingAcceptanceSelfTest();
                 SetupWizardDialog.SelfTest();
+                Task.Run(SmtStationSelfTest.RunAsync).GetAwaiter().GetResult();
                 MainForm.RunLayoutSelfTest();
                 using var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 if (icon is null) throw new InvalidOperationException("Desktop icon not embedded");
@@ -41,12 +44,12 @@ internal static class Program
             }
 
             bool background = args.Any(x => x is "--background" or "--minimized");
-            using var main = new MainForm(background);
+            using var main = new MainForm(background, previewOnly: preview);
             Application.Run(main);
             mutex.Dispose();
             if (main.InstallAfterExit is { } release)
             {
-                try { ReleaseUpdater.Launch(release, main.ReopenAfterInstall); }
+                try { ReleaseUpdater.Launch(release, main.ReopenAfterInstall, main.ResumeBackgroundAfterInstall); }
                 catch (Exception error)
                 {
                     MessageBox.Show("未安裝更新，請重新開啟程式並重試。\n" + error.Message,

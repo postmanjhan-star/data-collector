@@ -16,6 +16,7 @@ internal sealed class CollectorOptions
     public int DedupWindowMs { get; set; } = 2000;
     public string NoReadValue { get; set; } = "NOREAD";
     public int ApiPort { get; set; } = 8088;
+    public string SmtStationPage { get; set; } = "";
     public string DatabasePath { get; set; } = "";
     public bool SyncEnabled { get; set; } = false;
     public string CollectorId { get; set; } = "SMT-LINE01-PC01";
@@ -36,6 +37,7 @@ internal sealed class CollectorOptions
         if (string.IsNullOrWhiteSpace(DeviceId)) throw new ArgumentException("請輸入設備代號");
         if (string.IsNullOrWhiteSpace(NoReadValue)) throw new ArgumentException("請輸入 NOREAD 代表值");
         HF811Collector.ScannerProfile.ValidateAll(ScannerProfiles, ApiPort);
+        if (!string.IsNullOrEmpty(SmtStationPage)) SmtStationServer.ValidatePage(SmtStationPage);
         HF811Collector.ServerSyncSettings.Validate(SyncEnabled, CollectorId, ServerUrl,
             SyncIntervalSeconds, SyncBatchSize);
         Edge?.Validate(ToCore());

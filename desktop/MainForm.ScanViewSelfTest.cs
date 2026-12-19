@@ -9,6 +9,131 @@ internal sealed partial class MainForm
 {
     private const string ScanTestUpper = "UPPER-01";
     private const string ScanTestLower = "LOWER-01";
+
+    private static void CheckStationMainWindow()
+    {
+        using var form = new MainForm(false, layoutTest: true);
+        try
+        {
+            var saved = new StationChoices { Source = "COM", Destination = "mes", MqttTestMode = false,
+                Url = "http://station.example.invalid/smt_station_collector.html",
+                Com = new() { new(true, "COM3", "manual", "115200", "lf") } };
+            var inputs = new StationInputs(saved, true);
+            var id = inputs.Config.ScannerProfiles.Single().DeviceId;
+            var mqtt = new Settings { Edge = new EdgeOptions { MqttEnabled = true, ManagedMqtt = true, TestMode = false } };
+            form.ShowInTaskbar = false;
+            form.Show();
+            using (var entry = new OperatorEntryDialog("MES 正式過站　＋　MQTT 正式"))
+            {
+                entry.Show(form);
+                var field = (TextBox)entry.Controls.Find("OperatorId", true).Single();
+                AssertScanView(field.Text == "" && !OperatorEntryDialog.Valid(" ") && !OperatorEntryDialog.Valid("X\n")
+                    && OperatorEntryDialog.Valid("00123") && OperatorEntryDialog.Valid("A-52"), "Operator validation");
+                field.Text = "PRODUCT";
+                entry.AcceptButton!.PerformClick();
+                entry.RejectScan();
+                AssertScanView(entry.OperatorId == null && field.Text == "", "A product scan accepted as staff ID");
+                field.Text = "00123";
+                entry.PerformLayout();
+                if (Environment.GetEnvironmentVariable("HF811_LAYOUT_TEST_OUTPUT") is { Length: > 0 } folder)
+                {
+                    using var shot = new Bitmap(entry.Width, entry.Height);
+                    entry.DrawToBitmap(shot, new Rectangle(Point.Empty, shot.Size));
+                    shot.Save(Path.Combine(folder, "operator-entry.png"));
+                }
+                entry.CancelButton!.PerformClick();
+                AssertScanView(entry.OperatorId == null, "Cancelled operator was retained");
+            }
+            using (var login = new OperatorEntryDialog("MES 正式過站"))
+            using (var timeout = new System.Windows.Forms.Timer { Interval = 4000 })
+            {
+                timeout.Tick += (_, _) => login.Close();
+                login.Shown += (_, _) =>
+                {
+                    timeout.Start();
+                    login.Controls.Find("OperatorId", true).Single().Text = " 00123 ";
+                    login.AcceptButton!.PerformClick();
+                };
+                AssertScanView(login.ShowDialog(form) == DialogResult.OK && login.OperatorId == "00123",
+                    "Operator confirmation must preserve leading zeros");
+            }
+            form._store = ScanStore.Preview(1500, "00123");
+            var store = form._store;
+            store.SetDeviceState(id, "connected");
+            store.Save("OTHER"u8.ToArray(), id, "serial:COM4");
+            store.Save("PCB-001"u8.ToArray(), id, "serial:COM3");
+            store.Save("PCB-001"u8.ToArray(), id, "serial:COM3");
+            store.Save("NOREAD"u8.ToArray(), id, "serial:COM3");
+            store.Save("PCB-002"u8.ToArray(), id, "serial:COM3");
+            form._stationActive = form._stationProduction = true;
+            form._stationProfiles = inputs.Config.ScannerProfiles;
+            form._stationServer = new SmtStationServer(inputs, store, false);
+            form._activeDeviceIds = new[] { id };
+            form._activeEdgeConfig = mqtt;
+            form._collectorCts = new CancellationTokenSource();
+            form._collectorTask = Task.CompletedTask;
+            form.SwitchPage(0);
+            form._barcodeSearch.Text = "previous-shift-filter";
+            form.BeginScanFeed(mqtt);
+            form.UpdateButtons();
+            store.ReportSerial(id, 14, "收到 CR，等待 LF 結尾");
+            var report = SerialCheckDialog.Describe(inputs.Config.ScannerProfiles, store);
+            AssertScanView(report.Contains("COM3") && report.Contains("14 B") && report.Contains("5 筆") &&
+                report.Contains("等待 LF") && !report.Contains("PCB-"), "Offline COM report must contain counts only");
+            form.RefreshCounters();
+            AssertScanView(form._barcodeSearch.Text == "" && form._scanHelp.Text.Contains("COM3") &&
+                form._scanHelp.Text.Contains("14 B") && form._scanHelp.Text.Contains("等待 LF"), "Missing COM input diagnostics");
+            store.ReportSerial(id, 1);
+            form.RefreshCounters();
+            AssertScanView(form._scanHelp.Text.Contains("15 B") && !form._scanHelp.Text.Contains("等待 LF"),
+                "COM input warning did not clear");
+            form._launchPending = true;
+            AssertScanView(!form.TakePageLaunch(false, false) && form.TakePageLaunch(true, false) &&
+                !form.TakePageLaunch(true, false), "Only open the page once when the station is ready");
+            form._launchPending = true;
+            AssertScanView(!form.TakePageLaunch(true, true) && !form.TakePageLaunch(true, false),
+                "An existing client or a dropped connection must not open more tabs");
+            var grid = form._scanGrid;
+            string Cell(int row, string key) => grid.Rows[row].Cells[key].Value?.ToString() ?? "";
+            AssertScanView(form.Visible && form._stationInfo.Visible && form._stationInfo.Text.Contains("MES 正式") &&
+                form._environmentBadge.Text == "SODA 正式" && form._toggle.Text == "暫停收集" &&
+                grid.Visible && grid.RowCount == 4 && Cell(0,"Barcode") == "PCB-002" &&
+                Cell(0,"Source").Contains("COM3") && Cell(0,"Delivery") == "待確認" &&
+                Cell(1,"Result") == "讀取失敗" && Cell(2,"Result") == "重複", "Station not integrated with the main scan view");
+            foreach (var scan in store.RecentScans()) store.MarkMqttDelivered(scan.EventId);
+            form.RefreshCounters();
+            AssertScanView(Cell(0,"Delivery") == "SODA 已確認", "Station ACK missing from main window");
+            form._barcodeSearch.Text = "pcb-001";
+            AssertScanView(grid.RowCount == 2, "Search lost duplicates");
+            form._barcodeSearch.Clear();
+            form.PauseScanDisplay();
+            store.Save("PCB-003"u8.ToArray(), id, "serial:COM3");
+            form.RefreshCounters();
+            AssertScanView(grid.RowCount == 4, "Paused display changed");
+            form._latestScansButton.PerformClick();
+            AssertScanView(grid.RowCount == 5 && form._selectedBarcode.Text == "PCB-003", "Follow latest failed");
+            foreach (var size in new[] { new Size(1100,740), new Size(820,600) })
+            {
+                form.Size = size;
+                form.PerformLayout();
+                Application.DoEvents();
+                form.ShowStationLink(true, true);
+                form.AssertScanHeaderViewport();
+                AssertScanView(!form._simulatorTools.Visible && form._stationInfo.Text.Contains("工號 00123") &&
+                    form._testTools.GetChildAtPoint(new Point(16, 12)) == form._stationInfo,
+                    "MES connection status obscured by simulator controls");
+                AssertScanView(grid.DisplayedRowCount(false) >= 3, "Station scan grid clipped");
+                CaptureScanViewLayout(form, "station", size, size, 100, "PASS");
+            }
+            form.ToggleCollectionAsync().GetAwaiter().GetResult();
+            AssertScanView(form._collectorCts == null && !form._stationActive && form._stationServer == null &&
+                form._toggle.Text == "繼續收集" && grid.RowCount == 5 && form.CanMaintainData, "Pausing failed to release station");
+            form._barcodeSearch.Text = "PCB-002";
+            AssertScanView(grid.RowCount == 1 && Cell(0, "Source").Contains("COM3") &&
+                Cell(0, "Delivery") == "SODA 已確認", "Paused feed lost device or receipt information");
+        }
+        finally { DisposeScanViewTestResources(form); }
+    }
     private static readonly string ScanTestLongBarcode = "PCB-LONG-上下-'\"-" + new string('X', 240);
 
     // This is a UI/storage integration check. It never starts a receiver, opens
@@ -92,8 +217,8 @@ internal sealed partial class MainForm
             form.SwitchPage(0);
             form.PerformLayout();
             Application.DoEvents();
-            AssertScanView(form._environmentBadge.Text == "正式模式" && !form._testTools.Visible &&
-                !form._simulate.Visible && !form._quickTest.Visible && form._stop.Visible && !form._start.Visible,
+            AssertScanView(form._environmentBadge.Text == "收集 正式" && !form._testTools.Visible &&
+                !form._simulate.Visible && !form._quickTest.Visible && form._toggle.Visible && form._toggle.Text == "暫停收集",
                 "Production view must show its active mode and a single stop action");
             AssertScanView(!form._environmentChoice.Enabled && !form._applyEnvironmentButton.Enabled,
                 "Mode changes must be locked while collecting");
@@ -166,8 +291,8 @@ internal sealed partial class MainForm
             // The task is already complete, so this exercises the real stop cleanup
             // synchronously without waiting on network/hardware or an async worker.
             form.StopCollectorAsync().GetAwaiter().GetResult();
-            AssertScanView(form._collectorCts is null && form._store is null && form._start.Visible && !form._stop.Visible &&
-                form._scanGrid.Rows.Count == 7 && form._scanScope.Text.Contains("已停止", StringComparison.Ordinal),
+            AssertScanView(form._collectorCts is null && form._store is null && form._toggle.Visible && form._toggle.Text == "繼續收集" &&
+                form._scanGrid.Rows.Count == 7 && form._scanScope.Text.Contains("已暫停", StringComparison.Ordinal),
                 "Stopping collection must keep the last displayed scans available to inspect");
             form._followScans.Checked = true;
             AssertScanView(form._scanGrid.Rows.Count == 8 &&
@@ -183,17 +308,23 @@ internal sealed partial class MainForm
                 form._shownScans.Count == 0 && form._latestByDevice.Count == 0 &&
                 form._selectedBarcode.Text.Length == 0 && form._scanSettingsSnapshot is null,
                 "Applying another environment must clear the previous environment's display snapshot");
-            AssertScanView(form._environmentBadge.Text == "測試模式" && form._testTools.Visible &&
+            AssertScanView(form._environmentBadge.Text == "收集 測試" && form._testTools.Visible &&
                 form._simulate.Visible && form._quickTest.Visible,
                 "Test mode must explicitly show its test-only tools");
             form._environmentChoice.SelectedItem = form._environmentChoice.Items.Cast<EnvironmentChoice>()
                 .Single(c => c.Mode == CollectorEnvironmentMode.Production);
-            AssertScanView(form._environmentBadge.Text == "測試模式" && form._simulate.Visible && form._edge!.TestMode,
+            AssertScanView(form._environmentBadge.Text == "收集 測試" && form._simulate.Visible && form._edge!.TestMode,
                 "An unapplied mode dropdown must not change the active UI or environment");
             form.Apply(production);
             form.UpdateButtons();
-            AssertScanView(form._environmentBadge.Text == "正式模式" && !form._testTools.Visible && !form._simulate.Visible,
+            AssertScanView(form._environmentBadge.Text == "收集 正式" && !form._testTools.Visible && !form._simulate.Visible,
                 "Applying production mode must remove the test-only controls again");
+            form._edge!.ManagedMqtt = form._edge.MqttEnabled = true;
+            form._edge.TestMode = true;
+            form.RefreshOperatorMode();
+            AssertScanView(form._environmentBadge.Text == "SODA 測試", "SODA test status must be explicit");
+            form._stationActive = true;
+            AssertScanView(!form.CanMaintainData, "Never allow an installation during a station session");
         }
         finally { DisposeScanViewTestResources(form); }
     }
@@ -234,6 +365,14 @@ internal sealed partial class MainForm
             ScanDeliveryLabel(acked, legacyMqtt) == "已存本機 · 待確認" &&
             ScanDeliveryLabel(acked, managedMqtt) == "已存本機 · 待確認",
             "Broker PUBACK, SODA confirmation and a different transport's receipt must remain distinct");
+        var nasPending = mqtt with { NasRequired = true, NasDelivered = false };
+        var nasComplete = nasPending with { NasDelivered = true };
+        var nasOnly = pending with { NasRequired = true, NasDelivered = true };
+        AssertScanView(ScanDeliveryLabel(nasPending, managedMqtt) == "已存本機 · SODA 已收 · NAS 待確認" &&
+            ScanDeliveryLabel(nasComplete, managedMqtt) == "已存本機 · SODA 已收 · NAS 已收" &&
+            ScanDeliveryLabel(nasOnly, managedMqtt) == "已存本機 · SODA 待確認 · NAS 已收" &&
+            ScanDeliveryLabel(nasPending, new Settings()).Contains("NAS 待確認（同步停用）"),
+            "Independent NAS/SODA receipts or pending evidence after disabling sync were lost");
         var localOnly = new Settings();
         AssertScanView(ScanDeliveryLabel(pending, localOnly) == "已存本機 · 未啟用同步" &&
             ScanDeliveryLabel(acked, localOnly) == "已存本機 · 已有伺服器回執" &&
@@ -294,23 +433,9 @@ internal sealed partial class MainForm
                     form.AssertScanHeaderText(form._simulate);
                     form.AssertScanHeaderText(form._quickTest);
                 }
-                // Both lifecycle actions share one header slot. Check the start
-                // label too without starting/stopping a worker or changing layout.
-                try
-                {
-                    form._stop.Visible = false;
-                    form._start.Visible = true;
-                    form._start.BringToFront();
-                    form.PerformLayout();
-                    form.AssertScanHeaderViewport();
-                }
-                finally
-                {
-                    form._start.Visible = false;
-                    form._stop.Visible = true;
-                    form._stop.BringToFront();
-                    form.PerformLayout();
-                }
+                form._toggle.Text = "繼續收集";
+                form.AssertScanHeaderViewport();
+                form._toggle.Text = "暫停收集";
                 outcome = "PASS";
             }
             catch (Exception ex)
@@ -333,9 +458,9 @@ internal sealed partial class MainForm
         var header = Controls.Find("CollectorHeader", true).Single();
         AssertScanControlInViewport(header, "header");
         AssertScanControlInViewport(_status, "header status");
-        AssertScanView(_start.Visible != _stop.Visible, "Header must expose exactly one lifecycle action");
+        AssertScanView(_toggle.Visible && _toggle.Text is "暫停收集" or "繼續收集", "Header must expose exactly one lifecycle action");
         foreach (var control in new[] { Controls.Find("AppHeading", true).Single(),
-            (Control)_environmentBadge, _settingsMenuButton, _start.Visible ? _start : _stop })
+            (Control)_environmentBadge, _settingsMenuButton, _toggle })
             AssertScanHeaderText(control);
     }
 

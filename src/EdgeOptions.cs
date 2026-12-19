@@ -27,6 +27,8 @@ public sealed class EdgeOptions
     public List<EdgeScannerProfile> Devices { get; set; } = new();
     public bool MqttEnabled { get; set; }
     public bool ManagedMqtt { get; set; } // explicit opt-in; legacy profiles remain unchanged
+    // An independent durable raw-ingest receipt. This never means MES pass approval.
+    public bool RequireNasReceipt { get; set; } = false;
     public bool IsManaged => MqttEnabled && ManagedMqtt;
     public string MqttHost { get; set; } = "";
     public int MqttPort { get; set; } = 8883;
@@ -48,6 +50,8 @@ public sealed class EdgeOptions
     static bool ValidRole(string r) => r is "manual" or "top" or "bottom";
     public void Validate(Settings cfg)
     {
+        if (RequireNasReceipt && !ManagedMqtt)
+            throw new ArgumentException("NAS 收件確認僅支援 SODA 管理式 MQTT v3");
         if (Devices is null || Devices.Count > 32) throw new ArgumentException("最多 32 個額外設備");
         if (!ValidRole(PrimaryRole)) throw new ArgumentException("主 TCP 設備角色無效");
         ScannerProfile.ValidateAll(cfg.ScannerProfiles, cfg.ApiPort);
@@ -211,7 +215,7 @@ public sealed partial class ScanStore
             using var tx = store._db.BeginTransaction();
             using var cmd = store._db.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = "DELETE FROM mqtt_delivered;"; cmd.ExecuteNonQuery();
+            cmd.CommandText = "DELETE FROM managed_receipts; DELETE FROM managed_outbox; DELETE FROM mqtt_delivered;"; cmd.ExecuteNonQuery();
             cmd.CommandText = "DELETE FROM scans;"; long count = cmd.ExecuteNonQuery();
             tx.Commit();
             store._recent.Clear();

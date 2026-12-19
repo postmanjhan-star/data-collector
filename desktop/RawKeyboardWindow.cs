@@ -9,6 +9,11 @@ namespace HF811Collector.Desktop;
 internal sealed record LocalScanner(string Kind, string Endpoint, string Label);
 internal static class LocalScannerDiscovery
 {
+    // These are product identities, never a substitute for matching the full
+    // device path. A receiver or virtual keyboard is not a dedicated scanner.
+    internal static bool IsBarcodeScanner(string path) =>
+        path.StartsWith(@"\\?\HID#VID_27DD&PID_0104#", StringComparison.OrdinalIgnoreCase);
+
     public static List<LocalScanner> Enumerate()
     {
         var devices = RawKeyboardWindow.ListKeyboards().Select(path => new LocalScanner("hid",path,Friendly(path))).ToList();
@@ -17,6 +22,9 @@ internal static class LocalScannerDiscovery
     }
     static string Friendly(string path)
     {
+        if (IsBarcodeScanner(path)) return "2D BarCode Scanner（條碼掃描器）· VID_27DD&PID_0104";
+        if (path.StartsWith(@"\\?\HID#VID_046D&PID_C548&", StringComparison.OrdinalIgnoreCase))
+            return "Logitech USB 接收器 · VID_046D&PID_C548";
         try
         {
             var segments = path.Split('#');

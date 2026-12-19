@@ -15,19 +15,19 @@ internal sealed partial class MainForm
     private event Action? UpdateChanged;
     internal StableRelease? InstallAfterExit { get; private set; }
     internal bool ReopenAfterInstall => _installNow;
+    internal bool ResumeBackgroundAfterInstall { get; private set; }
 
     private void InitializeUpdates()
     {
-        _updateMode = ReleaseUpdater.LoadMode();
         try { _source = UpdateSource.Load(ReleaseUpdater.SourcePath); }
         catch (Exception ex) { _updateText = "更新已暫停，請重新設定來源。" + UpdateFailure(ex); }
+        _updateMode = ReleaseUpdater.LoadMode(_source?.Channel);
         _updateTimer = new System.Windows.Forms.Timer { Interval = 15000 + Random.Shared.Next(45000) };
         _updateTimer.Tick += async (_, _) =>
         {
             _updateTimer.Interval = 6 * 60 * 60 * 1000;
-            if (_updateMode != UpdateMode.Manual) await CheckReleaseAsync(false);
+            if (_updateMode is UpdateMode.Notify or UpdateMode.OnExit) await CheckReleaseAsync(false);
         };
-        _updateTimer.Start();
         try
         {
             if (File.Exists(ReleaseUpdater.LastAttempt) &&
@@ -42,6 +42,66 @@ internal sealed partial class MainForm
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppendLog("無法讀取更新紀錄。"); }
+    }
+
+    private async Task<bool> OfferStartupUpdateAsync()
+    {
+        if (_source == null || _updateMode != UpdateMode.Startup || !CanMaintainData || _updating) return false;
+        // Never offer an installation while another local scanner session owns the devices.
+        using var guard = new Mutex(false, "HF811Collector-Collector", out bool free);
+        if (!free) return false;
+        var title = Text;
+        _tray.Visible = false;
+        _shell!.Enabled = false;
+        Text = "正在檢查更新，離線時將繼續啟動…";
+        void Report() => Text = "軟體更新 · " + _updateText;
+        try
+        {
+            using var client = new UpdateClient(_source);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(4));
+            var release = await client.CheckAsync(deadline.Token).WaitAsync(deadline.Token);
+            if (!CanMaintainData || release.Version <= StableRelease.Current) return false;
+            _available = release;
+            var channel = _source.Channel == "stable" ? "穩定版" : "測試版";
+            SetUpdateStatus($"可更新至{channel} {release.Version}。");
+            if (!ReleaseUpdater.SupportsInPlace)
+            {
+                MessageBox.Show(this, _updateText + " 請安排 IT 在停機時更新。", "軟體更新");
+                return false;
+            }
+            if (MessageBox.Show(this, $"發現{channel} {release.Version}，現在更新並重新開啟？\n\n" +
+                "選「否」會直接繼續啟動，下次開啟再提醒。生產中不會自行安裝。",
+                "啟動前更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return false;
+            UpdateChanged += Report;
+            await CheckReleaseAsync(true);
+            if (_staged != release || !CanMaintainData)
+            {
+                if (!_closingForReal) MessageBox.Show(this, _updateText + "\n將繼續使用目前版本。", "未安裝更新");
+                return false;
+            }
+            _installNow = true;
+            ResumeBackgroundAfterInstall = _startHidden;
+            await ExitApplicationAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SetUpdateStatus("啟動檢查未完成，繼續使用目前版本。" + UpdateFailure(ex));
+            AppendLog(_updateText);
+            return false;
+        }
+        finally
+        {
+            UpdateChanged -= Report;
+            if (!_closingForReal && !IsDisposed)
+            {
+                _shell.Enabled = true;
+                _tray.Visible = true;
+                Text = title;
+            }
+        }
     }
 
     private void SetUpdateStatus(string message)
@@ -88,7 +148,7 @@ internal sealed partial class MainForm
                 SetUpdateStatus(description + "。SHA-256 已驗證。");
             }
             else SetUpdateStatus(description + "。請安排停機時段安裝。");
-            if (!installRequest && previous != candidate && !_closingForReal)
+            if (!installRequest && previous != candidate && CanMaintainData)
                 _tray.ShowBalloonTip(5000, "軟體更新", _updateText, ToolTipIcon.Info);
         }
         catch (Exception e)
@@ -128,7 +188,8 @@ internal sealed partial class MainForm
         status.ForeColor = Accent;
         Line("更新偏好（選擇後立即儲存）", 2, 10, true);
         var mode = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        mode.Items.AddRange(new object[] { "只在按下按鈕時檢查", "啟動後及每 6 小時檢查並通知" });
+        mode.Items.AddRange(new object[] { "只在按下按鈕時檢查", "啟動後及每 6 小時檢查並通知",
+            "啟動前提示更新，生產中不打擾（建議）" });
         if (supported) mode.Items.Add("背景下載，在系統匣選「結束程式」後自動安裝");
         mode.SelectedIndex = (int)_updateMode;
         grid.Controls.Add(mode, 0, 3);
@@ -159,7 +220,9 @@ internal sealed partial class MainForm
             install.Enabled = !_updating && _available != null && CanMaintainData;
             hint.Text = !supported
                 ? "所有使用者、自訂路徑或以系統管理員執行時，只提供通知。請由 IT 以相同範圍安裝。"
-                : !CanMaintainData ? "收集或維護中。要立即安裝，請先停止收集、模擬與同步作業。"
+                : !CanMaintainData ? "收集或維護中。要立即安裝，請先暫停收集，停止模擬與同步作業。"
+                : _updateMode == UpdateMode.Startup
+                    ? "下次開啟時可選擇更新並重開或稍後再說。收集及 MES 過站期間不檢查、不重開。"
                 : _updateMode == UpdateMode.OnExit
                     ? "已開啟自動更新。下載完成後，從系統匣結束才會安裝。按 X 仍會繼續收集。"
                     : "下載後核對檔案大小及 SHA-256，安裝前請先儲存設定。";
@@ -186,7 +249,7 @@ internal sealed partial class MainForm
             _updateMode = next;
             _staged = null;
             RefreshView();
-            if (next != UpdateMode.Manual) await CheckReleaseAsync(false);
+            if (next is UpdateMode.Notify or UpdateMode.OnExit) await CheckReleaseAsync(false);
         };
         configure.Click += (_, _) =>
         {
@@ -194,12 +257,14 @@ internal sealed partial class MainForm
             _editingSource = true;
             try { ConfigureUpdateSource(dialog); }
             finally { _editingSource = false; }
+            mode.SelectedIndex = (int)_updateMode;
+            RefreshView();
         };
         check.Click += async (_, _) => await CheckReleaseAsync(false);
         install.Click += async (_, _) =>
         {
             if (_available is null || _updating || !CanMaintainData) return;
-            if (!ConfirmMaintenance(dialog, "確認更新", $"安裝 {_available.Version} 並重開程式？請先確認已儲存設定。\n更新完成後請自行啟動收集。")) return;
+            if (!ConfirmMaintenance(dialog, "確認更新", $"安裝 {_available.Version} 並重開程式？請先確認已儲存設定。\n更新完成後會依已儲存的設定恢復收集。")) return;
             await CheckReleaseAsync(true);
             if (dialog.IsDisposed || !dialog.Visible || _staged == null || !CanMaintainData) return;
             _installNow = true;

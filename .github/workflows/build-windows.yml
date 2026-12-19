@@ -2,10 +2,27 @@ name: Build HF811 Windows 10 x64 Installer
 on:
   workflow_dispatch:
   push:
-    branches: [main, codex/barcode-first-ui, codex/gitea-updates, feature/dc-2.5.0-updates, feat/smt-mqtt-shadow, feature/dc-ux-001, integration/dc-2.2.0, integration/dc-2.3.0, feature/dc-2.4.0-ux-profiles]
-    paths: ['src/**', 'server/**', 'desktop/**', 'installer/**', 'build.ps1', 'tests/**', 'tools/gitea_updates.py', '.github/workflows/build-windows.yml']
+    branches: [main, codex/smt-collector-nas-integration, codex/barcode-first-ui, codex/gitea-updates, feature/dc-2.5.0-updates, feat/smt-mqtt-shadow, feature/dc-ux-001, integration/dc-2.2.0, integration/dc-2.3.0, feature/dc-2.4.0-ux-profiles]
+    paths: ['src/**', 'server/**', 'server-php/mes/**', 'config/**', 'desktop/**', 'installer/**', 'build.ps1', 'tests/**', 'tools/gitea_updates.py', 'tools/publish_collector.py', '發布更新.cmd', '.github/workflows/build-windows.yml']
 
 jobs:
+  mes:
+    # Playwright 1.58.2 has no Chromium headless shell for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check MES sources and station template
+        run: |
+          for file in server-php/mes/api/*.php; do php -n -l "$file"; done
+          python -m json.tool config/smt-inputs.example.json > /dev/null
+          test ! -e server-php/mes/api/config.php
+      - name: Test MES operator lock, preview and delivery with mocked APIs
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mes" --no-audit --no-fund --ignore-scripts playwright@1.58.2
+          "$RUNNER_TEMP/mes/node_modules/.bin/playwright" install --with-deps chromium --only-shell
+          NODE_PATH="$RUNNER_TEMP/mes/node_modules" node tests/smt-station.cjs
   build:
     runs-on: windows-latest
     permissions:

@@ -7,6 +7,7 @@ namespace HF811Collector.Desktop;
 internal sealed partial class MainForm
 {
     private readonly Panel _pageHost = new() { Dock = DockStyle.Fill };
+    private readonly Label _scanHelp = MLabel("", 8.5f, false, MutedModern);
     private readonly Label _connectionLine = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(46, 70, 96) };
     private readonly Label _networkNote = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(105, 121, 140) };
     private Panel? _overviewPage;
@@ -55,6 +56,9 @@ internal sealed partial class MainForm
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
         var title = MLabel("Data Collector", 15, true, InkModern);
+        // WinForms can start at 144 DPI with unscaled absolute grid columns.
+        header.ColumnStyles[0].Width = Math.Max(180, TextRenderer.MeasureText(title.Text, title.Font).Width + 12);
+        header.ColumnStyles[1].Width = Math.Max(110, TextRenderer.MeasureText("MQTT 正式", _environmentBadge.Font).Width + 14);
         title.Name = "AppHeading";
         header.Controls.Add(title, 0, 0);
         _environmentBadge.Name = "AppSubtitle";
@@ -72,23 +76,39 @@ internal sealed partial class MainForm
             Name = "CollectorActions", Dock = DockStyle.Fill, Size = new Size(116, 46),
             MinimumSize = Size.Empty, Margin = new Padding(0, 6, 8, 6)
         };
-        PrepareAction(_start, "啟動收集", BlueModern);
-        PrepareAction(_stop, "停止收集", Color.FromArgb(72, 91, 115));
-        _start.Margin = _stop.Margin = Padding.Empty;
-        _start.Click += (_, _) => StartCollector();
-        _stop.Click += async (_, _) => await StopCollectorAsync();
-        actions.Controls.AddRange(new Control[] { _start, _stop });
+        PrepareAction(_toggle, "繼續收集", BlueModern);
+        _toggle.Name = "PauseResumeCollection";
+        _toggle.Margin = Padding.Empty;
+        _toggle.Click += async (_, _) => await ToggleCollectionAsync();
+        actions.Controls.Add(_toggle);
         header.Controls.Add(actions, 3, 0);
         _settingsMenuButton.Name = "SettingsMenuAction";
         _settingsMenuButton.Margin = new Padding(0, 6, 0, 6);
         var menu = new ContextMenuStrip();
-        menu.Items.Add("設備與模式", null, (_, _) => SwitchPage(1));
-        menu.Items.Add("伺服器同步", null, (_, _) => SwitchPage(3));
-        menu.Items.Add("運作日誌", null, (_, _) => SwitchPage(2));
-        menu.Items.Add("設備狀態與統計", null, (_, _) => ShowDeviceMonitor());
-        menu.Items.Add(new ToolStripSeparator());
-        var updates = menu.Items.Add("軟體更新", null, (_, _) => ShowUpdateCenter());
-        updates.Name = "UpdateCenterAction";
+        var station = menu.Items.Add("掃描與傳送設定", null, async (_, _) => await ConfigureStationAsync());
+        station.Name = "SmtStationSettings";
+        var reopen = menu.Items.Add("開啟 MES 網頁", null, (_, _) => OpenStation());
+        var sample = menu.Items.Add("輸入預覽條碼", null, (_, _) =>
+        {
+            string code = Microsoft.VisualBasic.Interaction.InputBox("請輸入預覽條碼，不會過站或發送 MQTT。", "預覽掃碼");
+            if (code.Length > 0) ReadStationUsb(code);
+        });
+        menu.Opening += (_, _) =>
+        {
+            station.Enabled = !_stopping && !_editingStation && _previewOnly == null;
+            reopen.Visible = !_stopping && _stationServer is { IsReady: true, HasClient: false };
+            sample.Visible = _stationActive && _stationUsb is { Production: false } && _activeEdgeConfig == null &&
+                _stationServer?.HasClient == true;
+        };
+        var tools = new ToolStripMenuItem("進階與工具");
+        menu.Items.Add(tools);
+        tools.DropDownItems.Add("收集參數與模式", null, (_, _) => SwitchPage(1));
+        tools.DropDownItems.Add("MQTT 連線與舊版同步", null, (_, _) => SwitchPage(3));
+        tools.DropDownItems.Add(new ToolStripSeparator());
+        tools.DropDownItems.Add("運作日誌", null, (_, _) => SwitchPage(2));
+        tools.DropDownItems.Add("設備狀態與統計", null, (_, _) => ShowDeviceMonitor());
+        tools.DropDownItems.Add("將 SMT INI 另存為測試設定", null, (_, _) => ImportSmtIni()).Name = "ImportSmtIniAction";
+        tools.DropDownItems.Add("軟體更新", null, (_, _) => ShowUpdateCenter()).Name = "UpdateCenterAction";
         _settingsMenuButton.ContextMenuStrip = menu;
         _settingsMenuButton.Click += (_, _) => menu.Show(_settingsMenuButton, new Point(0, _settingsMenuButton.Height));
         header.Controls.Add(_settingsMenuButton, 4, 0);
@@ -105,8 +125,7 @@ internal sealed partial class MainForm
         _syncPage = BuildSyncPage();
         _pageHost.Controls.AddRange(new Control[] { _overviewPage, _settingsPage, _logsPage, _syncPage });
         _shell.Controls.Add(_pageHost, 0, 2);
-        var footer = MLabel("原始掃描紀錄不代表完成過站；關閉視窗後仍在背景收集。", 8.5f, false, MutedModern);
-        _shell.Controls.Add(footer, 0, 3);
+        _shell.Controls.Add(_scanHelp, 0, 3);
         SwitchPage(0);
         ResumeLayout(true);
     }
@@ -133,11 +152,15 @@ internal sealed partial class MainForm
         _mode.SelectedIndexChanged += (_, _) => RefreshDiscoveryAvailability();
         page.Controls.Add(compat);
         _edgeDevicesButton.Name = "EdgeDevicesAction";
-        _edgeDevicesButton.Text = "管理全部掃描設備";
-        _edgeDevicesButton.Click += (_, _) => ShowUnifiedDevices();
+        _edgeDevicesButton.Text = "掃描與傳送設定";
+        _edgeDevicesButton.Click += async (_, _) => await ConfigureStationAsync();
         AddModernField(leftGrid, "USB / TCP / COM", _edgeDevicesButton);
-        _setupWizardButton.Click += (_, _) => ShowSetupWizard();
-        AddModernField(leftGrid, "快速部署", _setupWizardButton);
+        _setupWizardButton.Click += (_, _) =>
+        {
+            if (_stationConfigured) ShowDeviceMonitor();
+            else ShowSetupWizard();
+        };
+        AddModernField(leftGrid, "設備工具", _setupWizardButton);
         int summaryRow = leftGrid.RowCount++;
         leftGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         leftGrid.Controls.Add(_unifiedSummary, 0, summaryRow);
@@ -174,7 +197,7 @@ internal sealed partial class MainForm
         _maintenanceButton.Width = 180;
         _maintenanceButton.Click += (_, _) => ShowDataMaintenance();
         content.Controls.Add(_maintenanceButton, 1, 0);
-        var note = MLabel("掃描設備在此頁設定；SODA 註冊及 MQTT 連線請至「伺服器同步」。", 9, false, MutedModern);
+        var note = MLabel("新增掃描器或使用 MES 網頁，請在「設定 → 掃描與傳送設定」選擇用途。", 9, false, MutedModern);
         content.SetColumnSpan(note, 2);
         content.Controls.Add(note, 0, 3);
         var environment = BuildEnvironmentSettings();
@@ -236,8 +259,9 @@ internal sealed partial class MainForm
 
     private void UpdateConnectionLine()
     {
-        var profiles = UnifiedDeviceModel.Read(ReadForm());
-        string[] lines = profiles.Select(p => $"{RoleLabel(p.Role)}  /  {EndpointLabel(p)}  /  {p.DeviceId}").ToArray();
+        var profiles = DisplayDevices();
+        string[] lines = profiles.Select(p => $"{RoleLabel(p.Role)}  /  {EndpointLabel(p)}  /  {p.DeviceId}" +
+            (p.Transport == "serial" ? $"  /  {p.BaudRate} {p.Framing.ToUpperInvariant()}" : "")).ToArray();
         if (!_unifiedSummary.Items.Cast<string>().SequenceEqual(lines))
         {
             _unifiedSummary.BeginUpdate();

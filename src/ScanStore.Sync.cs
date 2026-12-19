@@ -12,7 +12,9 @@ public sealed record UploadEvent(
     [property: JsonPropertyName("raw_hex")] string RawHex,
     [property: JsonPropertyName("source_address")] string SourceAddress,
     [property: JsonPropertyName("is_duplicate")] bool IsDuplicate,
-    [property: JsonPropertyName("is_no_read")] bool IsNoRead);
+    [property: JsonPropertyName("is_no_read")] bool IsNoRead,
+    [property: JsonPropertyName("operator_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? OperatorId = null);
 
 public sealed record UploadRejected(
     [property: JsonPropertyName("event_id")] string EventId,
@@ -42,6 +44,7 @@ public sealed partial class ScanStore
         foreach (var (name, sql) in new (string, string)[]
         {
             ("event_id", "ALTER TABLE scans ADD COLUMN event_id TEXT"),
+            ("operator_id", "ALTER TABLE scans ADD COLUMN operator_id TEXT"),
             ("sync_status", "ALTER TABLE scans ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'pending'"),
             ("uploaded_at_utc", "ALTER TABLE scans ADD COLUMN uploaded_at_utc TEXT"),
             ("retry_count", "ALTER TABLE scans ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0"),
@@ -98,7 +101,7 @@ public sealed partial class ScanStore
             using var cmd = _db.CreateCommand();
             cmd.CommandText = """
                 SELECT event_id, device_id, barcode, received_at_utc, raw_hex, source_address,
-                       is_duplicate, is_no_read FROM scans
+                       is_duplicate, is_no_read, operator_id FROM scans
                 """ + (mqtt ? " WHERE NOT EXISTS (SELECT 1 FROM mqtt_delivered m WHERE m.event_id=scans.event_id)" : " WHERE sync_status='pending'") + " ORDER BY id LIMIT $limit";
             cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
             using var reader = cmd.ExecuteReader();
@@ -106,7 +109,8 @@ public sealed partial class ScanStore
             while (reader.Read())
                 events.Add(new UploadEvent(reader.GetString(0), reader.GetString(1),
                     reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5),
-                    reader.GetInt64(6) != 0, reader.GetInt64(7) != 0));
+                    reader.GetInt64(6) != 0, reader.GetInt64(7) != 0,
+                    mqtt && !reader.IsDBNull(8) ? reader.GetString(8) : null));
             return events;
         }
     }

@@ -18,11 +18,14 @@ internal sealed partial class MainForm
             AlternatingRowsDefaultCellStyle = { BackColor = Color.FromArgb(237, 242, 243) }
         };
         foreach (var (heading, width) in new[] { ("設備代號", 130), ("角色", 68), ("端點", 138), ("狀態", 104),
-            ("最後收碼（本機時間）", 170), ("總筆數", 86), ("有效", 76), ("重複", 76), ("NOREAD", 90) })
+            ("最後收碼（本機時間）", 170), ("總筆數", 86), ("有效", 76), ("重複", 76), ("NOREAD", 90),
+            ("本次串口接收", 260) })
             grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = heading, Width = LogicalToDeviceUnits(width),
                 SortMode = DataGridViewColumnSortMode.NotSortable });
         grid.Columns[0].Frozen = true;
-        var configured = UnifiedDeviceModel.Read(ReadForm());
+        grid.Columns[9].DisplayIndex = 4;
+        var configured = DisplayDevices();
+        grid.Columns[9].Visible = configured.Any(p => p.Transport == "serial");
         var rows = new Dictionary<string, DataGridViewRow>(StringComparer.Ordinal);
         foreach (var device in configured)
         {
@@ -61,8 +64,10 @@ internal sealed partial class MainForm
                     row.Cells[6].Value = data?.Accepted.ToString("N0") ?? "—";
                     row.Cells[7].Value = data?.Duplicates.ToString("N0") ?? "—";
                     row.Cells[8].Value = data?.NoReads.ToString("N0") ?? "—";
+                    var serial = _store?.SerialInput(id);
+                    row.Cells[9].Value = serial == null ? "—" : $"{serial.Bytes} B  {serial.Issue}";
                 }
-                hint.Text = _store == null ? "啟動收集後可查看收碼紀錄" : "僅列目前設定的設備，統計包含歷史收碼";
+                hint.Text = _store == null ? "收集中可查看收碼紀錄" : "僅列目前設定的設備，統計包含歷史收碼";
                 UpdateSelection();
             }
             catch (Microsoft.Data.Sqlite.SqliteException)
@@ -101,6 +106,34 @@ internal sealed partial class MainForm
         triggerOff.Click += async (_, _) => await Send(false);
         commands.Controls.AddRange(new Control[] { triggerOn, triggerOff, hint });
         dialog.Controls.Add(grid); dialog.Controls.Add(commands);
+        var edge = _collectorCts != null ? _activeEdgeConfig?.Edge : _edge;
+        if (edge?.IsManaged == true)
+        {
+            var binding = new TextBox { Dock = DockStyle.Top, ReadOnly = true, BorderStyle = BorderStyle.FixedSingle,
+                AccessibleName = "SODA 設備綁定識別", TabStop = true };
+            var copy = new Button { Text = "複製 SODA 綁定資料", AutoSize = true };
+            string? installation = null;
+            try { installation = ManagedIdentity.ReadExisting(); }
+            catch (Exception error) { binding.Text = "無法取得安裝 UUID。請核對 SODA 安裝身分。"; AppendLog(error.Message); }
+            void DisplayBinding()
+            {
+                string? device = grid.CurrentRow?.Cells[0].Value?.ToString();
+                copy.Enabled = installation != null && device != null;
+                if (installation != null)
+                    binding.Text = device == null ? "請選擇掃描器" :
+                        $"環境 {(edge.TestMode ? "test" : "production")}   設備 {device}   安裝 UUID {installation}";
+            }
+            copy.Click += (_, _) =>
+            {
+                try { Clipboard.SetText(binding.Text); }
+                catch (System.Runtime.InteropServices.ExternalException) { MessageBox.Show(dialog, "無法複製，請稍後重試。"); }
+            };
+            grid.SelectionChanged += (_, _) => DisplayBinding();
+            dialog.Shown += (_, _) => DisplayBinding();
+            commands.Controls.Add(copy);
+            commands.Controls.SetChildIndex(copy, 0);
+            dialog.Controls.Add(binding);
+        }
         Refresh(); timer.Start(); dialog.ShowDialog(this); timer.Stop();
     }
 

@@ -146,6 +146,7 @@ public static class ScannerProfilesRunner
 
     private static void RunSerial(ScannerProfile profile, ScanStore store, CancellationToken token)
     {
+        string id = profile.DeviceId.Trim();
         var buffer = new byte[2048];
         while (!token.IsCancellationRequested)
         {
@@ -155,11 +156,14 @@ public static class ScannerProfilesRunner
                 { Handshake = profile.Handshake, ReadTimeout = Math.Clamp(profile.IdleGapMs, 1, 100) };
                 store.SetDeviceState(profile.DeviceId.Trim(), "connecting");
                 port.Open();
+                store.ReportSerial(id, 0);
                 store.SetDeviceState(profile.DeviceId.Trim(), "connected");
                 AppLog.WriteLine($"[Scanner {profile.DeviceId}] Serial open: {port.PortName}");
                 var framer = profile.Framing == "idle" ? null : new BarcodeFramer(profile.Framing);
                 using var pending = new MemoryStream();
                 var lastData = Stopwatch.StartNew();
+                bool reported = false;
+                byte lastByte = 0;
                 void Save(byte[] raw) => store.Save(raw, profile.DeviceId.Trim(), "serial:" + port.PortName);
                 while (!token.IsCancellationRequested)
                 {
@@ -167,6 +171,9 @@ public static class ScannerProfilesRunner
                     {
                         int n = port.Read(buffer, 0, buffer.Length);
                         if (n <= 0) continue;
+                        store.ReportSerial(id, n);
+                        lastByte = buffer[n - 1];
+                        reported = false;
                         lastData.Restart();
                         if (framer != null)
                         {
@@ -180,6 +187,11 @@ public static class ScannerProfilesRunner
                     }
                     catch (TimeoutException)
                     {
+                        if (framer is { PendingLength: > 0 } && !reported && lastData.ElapsedMilliseconds >= 350)
+                        {
+                            store.ReportSerial(id, 0, SerialFramingHint(profile.Framing, lastByte));
+                            reported = true;
+                        }
                         if (framer == null && pending.Length > 0 && lastData.ElapsedMilliseconds >= profile.IdleGapMs)
                         { Save(pending.ToArray()); pending.SetLength(0); }
                     }
@@ -188,8 +200,25 @@ public static class ScannerProfilesRunner
                     AppLog.WriteLine($"[Scanner {profile.DeviceId}] Incomplete serial frame on stop");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
-            { store.SetDeviceState(profile.DeviceId.Trim(), "retrying"); AppLog.WriteLine($"[Scanner {profile.DeviceId}] Serial error: {ex.Message}"); }
+            {
+                store.ReportSerial(id, 0, ex switch
+                {
+                    UnauthorizedAccessException => "埠被占用或權限不足",
+                    FileNotFoundException => "找不到埠",
+                    InvalidDataException => "資料過長，請核對結尾",
+                    _ when (ex.HResult & 0xffff) is 2 or 3 => "找不到埠",
+                    _ => "讀取失敗，正在重連"
+                });
+                store.SetDeviceState(id, "retrying");
+                AppLog.WriteLine($"[Scanner {id}] Serial error: {ex.Message}");
+            }
             if (token.WaitHandle.WaitOne(profile.ReconnectMs)) break;
         }
+    }
+
+    internal static string SerialFramingHint(string framing, byte lastByte)
+    {
+        string ending = lastByte switch { 13 => "收到 CR", 10 => "收到 LF", 9 => "收到 TAB", _ => "已收資料" };
+        return $"{ending}，等待 {framing.ToUpperInvariant()} 結尾";
     }
 }

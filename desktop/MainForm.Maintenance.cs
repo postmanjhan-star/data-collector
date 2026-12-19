@@ -7,7 +7,7 @@ internal sealed partial class MainForm
 {
     private readonly Button _maintenanceButton = MButton("資料維護", BlueModern, true);
     private bool _maintenanceBusy;
-    private bool CanMaintainData => !_maintenanceBusy && !_stopping && !_closingForReal &&
+    private bool CanMaintainData => !_enteringOperator && !_stationActive && !_maintenanceBusy && !_stopping && !_closingForReal &&
         _collectorCts is null && _simulatorCts is null && _simulatorTask is null && !_manualSyncBusy && !_receiverProbeBusy;
 
     private void ShowDataMaintenance()
@@ -99,7 +99,7 @@ internal sealed partial class MainForm
             $"資料庫：{path}\n\n全部 {state.Total:N0} 筆（待上傳 {state.Pending:N0}、已同步 {state.Synced:N0}、拒收 {state.Rejected:N0}）。\n" +
             "此操作將刪除上述資料庫的掃碼與同步紀錄。Edge 模式只允許清除測試庫；舊版資料須確認用途。待上傳資料將無法再同步。\n" +
             "已入庫的伺服器紀錄不會刪除。建議先備份。確定清除？")) return;
-        long count = store.ClearScanHistory();
+        long count = store.ClearScanHistory(discardPendingManagedTestData: cfg.UsesEdge && cfg.Edge.TestMode);
         ResetScanCounters();
         MaintenanceInfo(owner, $"已清除 {count:N0} 筆本機掃碼紀錄。");
     }

@@ -1,7 +1,7 @@
 ; Windows 10 x64, dual install scope (current user or all users).
 ; All users requires UAC elevation. Data stays per logged-in Windows user.
 #define AppName "HF811 Collector"
-#define AppVersion "2.6.0"
+#define AppVersion "2.16.1"
 
 [Setup]
 AppId={{E28955B5-B36E-4F4B-B73D-5128A25D87C9}
@@ -41,6 +41,13 @@ Source: "..\dist\win-x64-desktop\HF811Collector.Desktop.exe"; DestDir: "{app}"; 
 ; Bundle a read-only default template beside the executable. Each logged-in user gets
 ; their own %LOCALAPPDATA%\HF811Collector\config.json on first launch.
 Source: "..\src\config.json"; DestDir: "{app}"; DestName: "config.default.json"; Flags: ignoreversion
+Source: "..\server-php\mes\smt_station_collector.html"; DestDir: "{app}\nas"; Flags: ignoreversion
+#ifdef StationPageFile
+Source: "{#StationPageFile}"; DestDir: "{app}"; DestName: "smt-station-page.txt"; Flags: ignoreversion
+#endif
+#ifdef StationIniFile
+Source: "{#StationIniFile}"; DestDir: "{app}\defaults"; DestName: "SMT_Com_Server.ini"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\HF811 Collector"; Filename: "{app}\HF811Collector.Desktop.exe"; WorkingDir: "{app}"
@@ -52,7 +59,7 @@ Name: "{autostartup}\HF811 Collector"; Filename: "{app}\HF811Collector.Desktop.e
 
 [Run]
 Filename: "{app}\HF811Collector.Desktop.exe"; Description: "開啟 HF811 Collector 設定主視窗"; Flags: nowait postinstall skipifsilent runasoriginaluser
-Filename: "{app}\HF811Collector.Desktop.exe"; Flags: nowait runasoriginaluser; Check: ReopenCollector
+Filename: "{app}\HF811Collector.Desktop.exe"; Parameters: "{code:ResumeArguments}"; Flags: nowait runasoriginaluser; Check: ReopenCollector
 
 [Code]
 function OpenProcess(Access: LongWord; Inherit: Boolean; ID: LongWord): THandle;
@@ -78,6 +85,13 @@ begin
       CloseHandle(Parent);
     end;
   end;
+end;
+
+function ResumeArguments(Param: String): String;
+begin
+  Result := '';
+  if WizardSilent and (ExpandConstant('{param:RESUMEBACKGROUND|0}') = '1') then
+    Result := '--background';
 end;
 
 function ReopenCollector(): Boolean;
